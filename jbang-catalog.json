@@ -1,0 +1,8 @@
+{
+  "aliases": {
+    "challenge": {
+      "script-ref": "demo/jbang/ChlorineChallenge.java",
+      "description": "Try to make Challenge.success() run inside a chlorine sandbox that rewrites it to failure()."
+    }
+  }
+}

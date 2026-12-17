@@ -73,5 +73,6 @@
   <modules>
     <module>core</module>
     <module>asm</module>
+    <module>demo</module>
   </modules>
 </project>
