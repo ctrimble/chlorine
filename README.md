@@ -120,6 +120,12 @@ Sandbox.builder()
 
 ### What the sandbox doesn't cover
 
+- **Fields:** Chlorine rewrites method calls and mediates class loading, not
+  field reads and writes. Rules redirect methods, so reading or writing a field
+  isn't redirected, and a shared or `java.base` class that exposes a public,
+  mutable field (or a non-final `static`) can have it read and set from the
+  sandbox. `setAccessible` and `privateLookupIn` stay sealed, so a class's
+  private fields are still its own.
 - **Shared code** is the host's own code and runs without the rules.
 - **The host classpath:** classes that are also on the host's classpath can be
   reached there, so keep the sandbox's classpath off it.

@@ -27,6 +27,7 @@ import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
 import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -65,6 +66,8 @@ final class SealRules {
       seal(rules, Constructor.class.getMethod("newInstance", Object[].class),
           "newInstance", Constructor.class, Object[].class);
       seal(rules, Class.class.getMethod("newInstance"), "newInstance", Class.class);
+      seal(rules, InvocationHandler.class.getMethod("invokeDefault", Object.class, Method.class, Object[].class),
+          "invokeDefault", Object.class, Method.class, Object[].class);
       seal(rules, AccessibleObject.class.getMethod("setAccessible", boolean.class),
           "setAccessible", AccessibleObject.class, boolean.class);
       seal(rules, Method.class.getMethod("setAccessible", boolean.class),
