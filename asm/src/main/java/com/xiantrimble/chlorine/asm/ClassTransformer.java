@@ -20,18 +20,29 @@ import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.util.CheckClassAdapter;
 
+import com.xiantrimble.chlorine.rewrite.ClassFileLocator;
+import com.xiantrimble.chlorine.rewrite.ClassRewriter;
+import com.xiantrimble.chlorine.rewrite.RuleSet;
+import com.xiantrimble.chlorine.rewrite.UrlRules;
+
+import java.util.Arrays;
+
 /**
  * 
  * @author Christian Trimble
  */
 public class ClassTransformer {
+  private static final RuleSet URL_RULES = UrlRules.urlFactory();
+
 	
 	  public static byte[] transform( byte[] source, ClassByteLoader loader  ) {
 		  return transform(source, 0, source.length, loader);
 	  }
 	  
   public static byte[] transform( byte[] source, int off, int len, ClassByteLoader loader ) {
-	  ClassReader cr = new ClassReader(source);
+	  byte[] bytes = Arrays.copyOfRange(source, off, off + len);
+	  bytes = new ClassRewriter(URL_RULES, ClassFileLocator.of(loader.source)).rewrite(bytes);
+	  ClassReader cr = new ClassReader(bytes);
 	  ClassWriter cw = new ClassWriter(cr, ClassWriter.COMPUTE_MAXS+ClassWriter.COMPUTE_FRAMES);
 	  ClassVisitor cv = createVisitor(cr, loader, cw);
       cr.accept(cv, 0);
@@ -40,8 +51,7 @@ public class ClassTransformer {
   
   public static ClassVisitor createVisitor(ClassReader cr, ClassByteLoader loader, ClassVisitor cv) {
 	  CheckClassAdapter cleckClass = new CheckClassAdapter(cv);
-	  URLConstructorAdapter urlConstructor = new URLConstructorAdapter(cleckClass);
-	  ClassLoaderAdapter classLoader = new ClassLoaderAdapter(urlConstructor);
+	  ClassLoaderAdapter classLoader = new ClassLoaderAdapter(cleckClass);
 	  DefineClassAdapter defineClass = new DefineClassAdapter(cr, loader, classLoader); 
 	  ReflectionAdapter reflectionAdapter = new ReflectionAdapter(defineClass);
 	  return reflectionAdapter;
