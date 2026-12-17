@@ -3,8 +3,8 @@
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <modelVersion>4.0.0</modelVersion>
   <parent>
-    <artifactId>chlorine</artifactId>
-    <groupId>com.github.ctrimble.chlorine</groupId>
+    <artifactId>chlorine-parent</artifactId>
+    <groupId>com.xiantrimble.chlorine</groupId>
     <version>0.0.1-SNAPSHOT</version>
   </parent>
   <artifactId>chlorine-asm</artifactId>
@@ -12,7 +12,7 @@
   <dependencies>
     <dependency>
         <artifactId>chlorine-core</artifactId>
-    <groupId>com.github.ctrimble.chlorine</groupId>
+    <groupId>com.xiantrimble.chlorine</groupId>
     <version>${project.version}</version>
     </dependency>
     <dependency>
