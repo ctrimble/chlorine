@@ -30,6 +30,7 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
@@ -64,8 +65,15 @@ public final class ClassRewriter {
   static final String DISPATCH_NAME = "bootstrap";
   static final String DISPATCH_DESCRIPTOR =
       "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;"
-          + "ILjava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/CallSite;";
+          + "ILjava/lang/Class;Ljava/lang/String;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/CallSite;";
   static final Handle DISPATCH = new Handle(Opcodes.H_INVOKESTATIC, DISPATCH_OWNER, DISPATCH_NAME, DISPATCH_DESCRIPTOR, false);
+  static final int DISPATCH_PLAIN = 0;
+  static final int DISPATCH_CALLER_LOOKUP = 1;
+  static final int DISPATCH_DENY = 2;
+
+  static final String DENIED_OWNER = "com/xiantrimble/chlorine/runtime/Denied";
+  static final String DENIED_DESCRIPTOR = "(Ljava/lang/String;)Ljava/lang/SecurityException;";
+  static final Handle DENIED = new Handle(Opcodes.H_INVOKESTATIC, DENIED_OWNER, "denied", DENIED_DESCRIPTOR, false);
 
   private final RuleSet rules;
   private final Hierarchy hierarchy;
@@ -85,13 +93,22 @@ public final class ClassRewriter {
    */
   public byte[] rewrite(byte[] classFile) {
     if (rules.isEmpty()) return classFile;
+    ClassReader reader = new ClassReader(classFile);
+    checkForbidden(reader, classFile);
     ClassNode node = new ClassNode(Opcodes.ASM9);
-    new ClassReader(classFile).accept(node, 0);
+    reader.accept(node, 0);
 
     boolean changed = false;
     boolean needsFrames = false;
+    String originalSuper = node.superName;
+    String rebasedSuper = originalSuper == null ? null : rules.rebaseTarget(originalSuper);
+    if (rebasedSuper != null) {
+      node.superName = rebasedSuper;
+      changed = true;
+      needsFrames = true;
+    }
     for (MethodNode method : node.methods) {
-      MethodRewrite rewrite = new MethodRewrite(node, method);
+      MethodRewrite rewrite = new MethodRewrite(node, method, originalSuper, rebasedSuper);
       rewrite.run();
       changed |= rewrite.changed;
       needsFrames |= rewrite.stackChanged;
@@ -119,6 +136,33 @@ public final class ClassRewriter {
     }
     node.accept(chain);
     return writer.toByteArray();
+  }
+
+  /**
+   * Rejects a class whose constant pool mentions a forbidden package. Every class, field, method, descriptor and
+   * signature reference passes through the constant pool as UTF-8 text, so scanning it catches them all.
+   */
+  private void checkForbidden(ClassReader reader, byte[] classFile) {
+    List<String> prefixes = rules.forbiddenPrefixes();
+    if (prefixes.isEmpty()) return;
+    byte[] bytes = classFile;
+    for (int i = 1; i < reader.getItemCount(); i++) {
+      int offset = reader.getItem(i);
+      if (offset == 0 || bytes[offset - 1] != 1) continue; // not a CONSTANT_Utf8
+      int length = reader.readUnsignedShort(offset);
+      String text;
+      try {
+        text = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes, offset, length + 2)).readUTF();
+      } catch (java.io.IOException e) {
+        throw new RewriteException("bad constant pool entry in " + reader.getClassName());
+      }
+      for (String prefix : prefixes) {
+        if (text.contains(prefix)) {
+          throw new RewriteException(reader.getClassName().replace('/', '.') + " refers to "
+              + prefix.replace('/', '.') + "*, which is off limits");
+        }
+      }
+    }
   }
 
   /** How a call or handle that matches a rule by name and descriptor is handled. */
@@ -156,7 +200,21 @@ public final class ClassRewriter {
 
   private static Handle target(Redirect redirect) {
     MethodRef to = redirect.to;
+    if (to == null) return DENIED;
     return new Handle(Opcodes.H_INVOKESTATIC, to.owner(), to.name(), to.descriptor(), to.ownerInterface());
+  }
+
+  private static MethodInsnNode lookupCall() {
+    return new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/invoke/MethodHandles", "lookup",
+        "()" + RuleSet.LOOKUP_DESCRIPTOR, false);
+  }
+
+  private static MethodInsnNode targetCall(MethodRef to) {
+    return new MethodInsnNode(Opcodes.INVOKESTATIC, to.owner(), to.name(), to.descriptor(), to.ownerInterface());
+  }
+
+  private static String withLookup(String descriptor) {
+    return descriptor.substring(0, descriptor.indexOf(')')) + RuleSet.LOOKUP_DESCRIPTOR + descriptor.substring(descriptor.indexOf(')'));
   }
 
   private Handle remap(Handle handle, String where) {
@@ -183,6 +241,10 @@ public final class ClassRewriter {
           + handle.getName() + handle.getDesc() + " refers to " + match.redirect.from
           + " because part of its class hierarchy can't be found");
     }
+    if (match.redirect.denied() || match.redirect.callerLookup) {
+      throw new RewriteException(where + ": a method handle constant can't refer to " + match.redirect.from
+          + "; look it up at run time instead");
+    }
     return target(match.redirect);
   }
 
@@ -207,19 +269,29 @@ public final class ClassRewriter {
   private final class MethodRewrite {
     final ClassNode owner;
     final MethodNode method;
+    final String originalSuper;
+    final String rebasedSuper;
     final String where;
     boolean changed;
     boolean stackChanged;
 
-    MethodRewrite(ClassNode owner, MethodNode method) {
+    MethodRewrite(ClassNode owner, MethodNode method, String originalSuper, String rebasedSuper) {
       this.owner = owner;
       this.method = method;
+      this.originalSuper = originalSuper;
+      this.rebasedSuper = rebasedSuper;
       this.where = owner.name.replace('/', '.') + "." + method.name + method.desc;
     }
 
     void run() {
       if (method.instructions.size() == 0) return;
       rewriteConstructorCalls();
+      for (AbstractInsnNode insn : method.instructions) {
+        if (insn.getOpcode() == Opcodes.NEW && rules.rebaseTarget(((TypeInsnNode) insn).desc) != null) {
+          throw new RewriteException(where + ": can't create a plain " + ((TypeInsnNode) insn).desc.replace('/', '.')
+              + "; extend it instead");
+        }
+      }
       for (AbstractInsnNode insn : method.instructions.toArray()) {
         if (insn instanceof MethodInsnNode) {
           rewriteCall((MethodInsnNode) insn);
@@ -242,9 +314,30 @@ public final class ClassRewriter {
       Match match = match(call.owner, call.name, call.desc, kind, where);
       if (match == null) return;
       AbstractInsnNode replacement;
+      Redirect redirect = match.redirect;
+      if (call.getOpcode() == Opcodes.INVOKESPECIAL && !match.dynamic && rules.keepsSuperCalls(redirect.from)) return;
+      if (!match.dynamic && redirect.denied()) {
+        InsnList thrower = new InsnList();
+        Type[] args = Type.getArgumentTypes(call.desc);
+        for (int i = args.length - 1; i >= 0; i--) {
+          thrower.add(new InsnNode(args[i].getSize() == 2 ? Opcodes.POP2 : Opcodes.POP));
+        }
+        if (kind == Kind.INSTANCE) thrower.add(new InsnNode(Opcodes.POP));
+        thrower.add(new LdcInsnNode(redirect.from.toString()));
+        thrower.add(new MethodInsnNode(Opcodes.INVOKESTATIC, DENIED_OWNER, "denied", DENIED_DESCRIPTOR, false));
+        thrower.add(new InsnNode(Opcodes.ATHROW));
+        method.instructions.insertBefore(call, thrower);
+        method.instructions.remove(call);
+        changed = true;
+        stackChanged = true;
+        return;
+      }
       if (!match.dynamic) {
-        MethodRef to = match.redirect.to;
-        replacement = new MethodInsnNode(Opcodes.INVOKESTATIC, to.owner(), to.name(), to.descriptor(), to.ownerInterface());
+        if (redirect.callerLookup) {
+          method.instructions.insertBefore(call, lookupCall());
+          stackChanged = true;
+        }
+        replacement = targetCall(redirect.to);
       } else {
         if ((owner.version & 0xFFFF) < Opcodes.V1_7) {
           throw new RewriteException(where + ": can't tell whether " + call.owner + "." + call.name + call.desc
@@ -260,8 +353,9 @@ public final class ClassRewriter {
           siteType = Type.getMethodDescriptor(type.getReturnType(), withReceiver);
         }
         Type ownerType = call.owner.startsWith("[") ? Type.getType(call.owner) : Type.getObjectType(call.owner);
+        int mode = redirect.denied() ? DISPATCH_DENY : redirect.callerLookup ? DISPATCH_CALLER_LOOKUP : DISPATCH_PLAIN;
         replacement = new InvokeDynamicInsnNode(call.name, siteType, DISPATCH,
-            call.getOpcode(), ownerType, match.redirect.from.owner().replace('/', '.'), target(match.redirect));
+            call.getOpcode(), ownerType, redirect.from.owner().replace('/', '.'), mode, target(redirect));
       }
       method.instructions.set(call, replacement);
       changed = true;
@@ -295,7 +389,8 @@ public final class ClassRewriter {
           MethodInsnNode call = (MethodInsnNode) insn;
           if (MethodRef.CONSTRUCTOR.equals(call.name)) {
             Redirect redirect = rules.redirect(call.owner, call.name, call.desc);
-            if (redirect != null && redirect.kind == Kind.CONSTRUCTOR) sites.add(call);
+            boolean superCall = rebasedSuper != null && call.owner.equals(originalSuper);
+            if (superCall || (redirect != null && redirect.kind == Kind.CONSTRUCTOR)) sites.add(call);
           }
         }
       }
@@ -317,7 +412,15 @@ public final class ClassRewriter {
         int receiverIndex = frame.getStackSize() - 1 - Type.getArgumentTypes(site.desc).length;
         SourceValue receiver = frame.getStack(receiverIndex);
         AbstractInsnNode dup = receiver.insns.size() == 1 ? receiver.insns.iterator().next() : null;
+        Redirect redirect = rules.redirect(site.owner, site.name, site.desc);
+        if (dup != null && dup.getOpcode() == Opcodes.DUP && (redirect == null || redirect.kind != Kind.CONSTRUCTOR)) {
+          throw new RewriteException(where + ": can't create a plain " + site.owner.replace('/', '.') + "; extend it instead");
+        }
         if (dup == null || dup.getOpcode() != Opcodes.DUP) {
+          if (rebasedSuper != null && site.owner.equals(originalSuper) && MethodRef.CONSTRUCTOR.equals(method.name)) {
+            edits.add(new AbstractInsnNode[] {null, null, site}); // super(...) call of a rebased class
+            continue;
+          }
           if (owner.name.equals(site.owner) && MethodRef.CONSTRUCTOR.equals(method.name)) continue; // owner's own this(...) call
           throw new RewriteException(where + ": can't redirect " + site.owner + ".<init>" + site.desc
               + " because the object isn't created with NEW and DUP (a super(...) or this(...) call can't be redirected)");
@@ -353,10 +456,16 @@ public final class ClassRewriter {
 
       for (AbstractInsnNode[] edit : edits) {
         MethodInsnNode site = (MethodInsnNode) edit[2];
-        MethodRef to = rules.redirect(site.owner, site.name, site.desc).to;
+        if (edit[0] == null) {
+          insns.insertBefore(site, lookupCall());
+          insns.set(site, new MethodInsnNode(Opcodes.INVOKESPECIAL, rebasedSuper, site.name, withLookup(site.desc), false));
+          continue;
+        }
+        Redirect redirect = rules.redirect(site.owner, site.name, site.desc);
         insns.remove(edit[0]);
         insns.remove(edit[1]);
-        insns.set(site, new MethodInsnNode(Opcodes.INVOKESTATIC, to.owner(), to.name(), to.descriptor(), to.ownerInterface()));
+        if (redirect.callerLookup) insns.insertBefore(site, lookupCall());
+        insns.set(site, targetCall(redirect.to));
       }
       changed = true;
       stackChanged = true;

@@ -33,16 +33,24 @@ public final class Dispatch {
   private static final int INVOKESTATIC = 184;
   private static final int INVOKEINTERFACE = 185;
 
+  /** The replacement is called with the same arguments. */
+  public static final int PLAIN = 0;
+  /** The replacement also takes the caller's lookup as its last argument. */
+  public static final int CALLER_LOOKUP = 1;
+  /** The call is denied; the replacement is ignored. */
+  public static final int DENY = 2;
+
   private Dispatch() {}
 
   /**
    * @param opcode the original invoke instruction.
    * @param owner the class named in the original call.
    * @param redirectedOwner the binary name of the class that declares the redirected method.
+   * @param mode {@link #PLAIN}, {@link #CALLER_LOOKUP} or {@link #DENY}.
    * @param replacement the static method that replaces it.
    */
   public static CallSite bootstrap(MethodHandles.Lookup caller, String name, MethodType type, int opcode,
-      Class<?> owner, String redirectedOwner, MethodHandle replacement) throws ReflectiveOperationException {
+      Class<?> owner, String redirectedOwner, int mode, MethodHandle replacement) throws ReflectiveOperationException {
     MethodHandle original;
     switch (opcode) {
       case INVOKESTATIC:
@@ -59,7 +67,22 @@ public final class Dispatch {
         throw new IllegalArgumentException("Unexpected opcode " + opcode);
     }
     Class<?> declaring = caller.revealDirect(original).getDeclaringClass();
-    MethodHandle target = isRedirected(caller, declaring, redirectedOwner) ? replacement : original;
+    if (!isRedirected(caller, declaring, redirectedOwner)) {
+      return new ConstantCallSite(original.asType(type));
+    }
+    MethodHandle target;
+    switch (mode) {
+      case CALLER_LOOKUP:
+        target = MethodHandles.insertArguments(replacement, replacement.type().parameterCount() - 1, caller);
+        break;
+      case DENY:
+        MethodHandle thrower = MethodHandles.throwException(type.returnType(), SecurityException.class);
+        thrower = MethodHandles.insertArguments(thrower, 0, Denied.denied(redirectedOwner + "." + name));
+        target = MethodHandles.dropArguments(thrower, 0, type.parameterList());
+        break;
+      default:
+        target = replacement;
+    }
     return new ConstantCallSite(target.asType(type));
   }
 
