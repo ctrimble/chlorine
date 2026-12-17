@@ -20,6 +20,14 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.lang.reflect.InvocationTargetException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.stream.Stream;
 
 import org.example.sandbox.host.Target;
 import org.junit.Before;
@@ -48,6 +56,28 @@ public class SharingTest {
       String message = expected.getMessage();
       assertTrue(message, message.contains("org.example.sandbox.leaky.loader.SharedLoader is a class loader"));
       assertTrue(message, message.contains("org.example.sandbox.leaky.helper.Loaders calls java.net.URLClassLoader.<init>"));
+    }
+  }
+
+  @Test
+  public void jarsWithoutDirectoryEntriesAreChecked() throws Exception {
+    Path jar = Files.createTempFile("leaky", ".jar");
+    Path classes = Paths.get(Target.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar));
+        Stream<Path> files = Files.walk(classes.resolve(LEAKY.replace('.', '/')))) {
+      for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile)::iterator) {
+        out.putNextEntry(new JarEntry(classes.relativize(file).toString().replace('\\', '/')));
+        out.write(Files.readAllBytes(file));
+        out.closeEntry();
+      }
+    }
+    try (URLClassLoader host = new URLClassLoader(new URL[] {jar.toUri().toURL()}, null)) {
+      Sandbox.builder().classpath(SandboxTest.ATTACKS).hostLoader(host).share(LEAKY).build();
+      fail("A class loader in a jar with no directory entries should still be found.");
+    } catch (IllegalArgumentException expected) {
+      assertTrue(expected.getMessage(), expected.getMessage().contains("SharedLoader is a class loader"));
+    } finally {
+      Files.delete(jar);
     }
   }
 

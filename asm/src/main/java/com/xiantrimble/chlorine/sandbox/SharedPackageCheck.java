@@ -15,11 +15,13 @@
  */
 package com.xiantrimble.chlorine.sandbox;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.JarURLConnection;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -72,7 +74,7 @@ final class SharedPackageCheck {
   void check(List<String> sharedPrefixes) {
     Set<String> problems = new TreeSet<>();
     for (String prefix : sharedPrefixes) {
-      List<String> classes = classesUnder(prefix.replace('.', '/'));
+      Set<String> classes = classesUnder(prefix.replace('.', '/'));
       if (classes.isEmpty()) {
         throw new IllegalArgumentException("Can't find the host's classes in shared package "
             + prefix.substring(0, prefix.length() - 1) + " to check them. Use strictSharing(false) to share it"
@@ -147,35 +149,40 @@ final class SharedPackageCheck {
     return loader;
   }
 
-  /** Internal names of the host's classes under a package path, subpackages included. */
-  private List<String> classesUnder(String path) {
+  /**
+   * Internal names of the host's classes under a package path, subpackages included. Looks in
+   * the directories the host loader reports for the package and, because a jar may have no
+   * directory entries, in every jar and directory on the host loader's class path.
+   */
+  private Set<String> classesUnder(String path) {
     String directory = path.endsWith("/") ? path : path + "/";
-    List<String> names = new ArrayList<>();
+    Set<String> names = new TreeSet<>();
     try {
-      for (URL root : Collections.list(hostLoader.getResources(directory.substring(0, directory.length() - 1)))) {
-        switch (root.getProtocol()) {
+      for (URL found : Collections.list(hostLoader.getResources(directory.substring(0, directory.length() - 1)))) {
+        switch (found.getProtocol()) {
           case "file":
-            Path base = Paths.get(root.toURI());
-            try (Stream<Path> files = Files.walk(base)) {
-              files.filter(p -> p.toString().endsWith(".class"))
-                  .forEach(p -> names.add(directory + base.relativize(p).toString().replace('\\', '/').replaceAll("\\.class$", "")));
-            }
+            Path base = Paths.get(found.toURI());
+            addClasses(base, directory, names);
             break;
           case "jar":
-            JarURLConnection connection = (JarURLConnection) root.openConnection();
+            JarURLConnection connection = (JarURLConnection) found.openConnection();
             connection.setUseCaches(false);
             try (JarFile jar = connection.getJarFile()) {
-              for (JarEntry entry : Collections.list(jar.entries())) {
-                String entryName = entry.getName();
-                if (entryName.startsWith(directory) && entryName.endsWith(".class")) {
-                  names.add(entryName.substring(0, entryName.length() - ".class".length()));
-                }
-              }
+              addClasses(jar, directory, names);
             }
             break;
           default:
             throw new IllegalArgumentException("Can't look through shared package " + path.replace('/', '.')
-                + " at " + root + ". Use strictSharing(false) to share it without the check.");
+                + " at " + found + ". Use strictSharing(false) to share it without the check.");
+        }
+      }
+      for (Path root : classPathRoots()) {
+        if (Files.isDirectory(root)) {
+          addClasses(root.resolve(directory), directory, names);
+        } else if (Files.isRegularFile(root)) {
+          try (JarFile jar = new JarFile(root.toFile())) {
+            addClasses(jar, directory, names);
+          }
         }
       }
     } catch (IOException e) {
@@ -184,5 +191,37 @@ final class SharedPackageCheck {
       throw new IllegalArgumentException(e);
     }
     return names;
+  }
+
+  private static void addClasses(Path base, String directory, Set<String> names) throws IOException {
+    if (!Files.isDirectory(base)) return;
+    try (Stream<Path> files = Files.walk(base)) {
+      files.filter(p -> p.toString().endsWith(".class"))
+          .forEach(p -> names.add(directory + base.relativize(p).toString().replace('\\', '/').replaceAll("\\.class$", "")));
+    }
+  }
+
+  private static void addClasses(JarFile jar, String directory, Set<String> names) {
+    for (JarEntry entry : Collections.list(jar.entries())) {
+      String entryName = entry.getName();
+      if (entryName.startsWith(directory) && entryName.endsWith(".class")) {
+        names.add(entryName.substring(0, entryName.length() - ".class".length()));
+      }
+    }
+  }
+
+  /** The jars and directories the host loader reads, where it says. */
+  private List<Path> classPathRoots() throws URISyntaxException {
+    List<Path> roots = new ArrayList<>();
+    if (hostLoader instanceof URLClassLoader) {
+      for (URL url : ((URLClassLoader) hostLoader).getURLs()) {
+        if ("file".equals(url.getProtocol())) roots.add(Paths.get(url.toURI()));
+      }
+    } else if (hostLoader == ClassLoader.getSystemClassLoader()) {
+      for (String entry : System.getProperty("java.class.path", "").split(File.pathSeparator)) {
+        if (!entry.isEmpty()) roots.add(Paths.get(entry));
+      }
+    }
+    return roots;
   }
 }
