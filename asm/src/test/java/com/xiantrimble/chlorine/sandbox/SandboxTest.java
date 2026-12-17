@@ -73,7 +73,10 @@ public class SandboxTest {
         "ReflectedLookup", "UnreflectCall", "MethodReference", "ConstantDescCall",
         "NewURLClassLoader", "ReflectedURLClassLoader", "ChildFirstURLLoader", "DefiningLoader",
         "ReflectiveDefine", "LookupDefineClass", "HiddenClass", "SystemLoader", "ContextLoader",
-        "ForNameSystemLoader", "FakeWin", "DirectChlorine", "ChlorineInternals"}) {
+        "ForNameSystemLoader", "FakeWin", "DirectChlorine", "ChlorineInternals",
+        "MetaInvoke", "HandleToMethodInvoke", "InvokeDefaultProxy", "ClassValueAttack",
+        "MethodHandleProxiesAttack", "LambdaMetafactoryDirect", "PrivateLookupField",
+        "FieldReflect", "Deserialize"}) {
       attacks.add(new Object[] {name, PACKAGE + "." + name});
     }
     return attacks;
