@@ -15,7 +15,7 @@
  */
 package com.github.ctrimble.chlorine.asm;
 
-import static org.objectweb.asm.Opcodes.ASM4;
+import static org.objectweb.asm.Opcodes.ASM9;
 import static org.objectweb.asm.Opcodes.INVOKESPECIAL;
 import static org.objectweb.asm.Opcodes.INVOKESTATIC;
 import static org.objectweb.asm.Opcodes.NEW;
@@ -57,7 +57,7 @@ extends ClassVisitor
     private static String NEW_URL_METHOD_NAME = "newURL";
 
   public URLConstructorAdapter( ClassVisitor next ) {
-	  super(ASM4, next);
+	  super(ASM9, next);
   }
   
   @Override
@@ -77,7 +77,7 @@ public static class URLMethodVisitor
     private CompositeInsnNode currentNode = null;
     
 	public URLMethodVisitor(MethodVisitor next) {
-	  super(ASM4, next);
+	  super(ASM9, next);
 	}
 	
 	public void visitTypeInsn(int opcode, String type)
@@ -104,7 +104,7 @@ public static class URLMethodVisitor
 		else mv.visitVarInsn(opcode, var);
 	}
 	
-	public void visitMethodInsn(int opcode, String owner, String name, String desc)
+	public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean itf)
     {
 		// if this is a URL constructor call, then we need to translate it.
 		if( opcode == INVOKESPECIAL && URL_NAME.equals(owner) && INIT_NAME.equals(name) ) {
@@ -112,7 +112,7 @@ public static class URLMethodVisitor
 			
 			// this only translates the init methods that do not take a URLStreamHandler.
 		    currentNode.childList.subList(0, 2).clear();
-			currentNode.childList.add(new MethodInsnNode(INVOKESTATIC, URL_FACTORY_NAME, NEW_URL_METHOD_NAME, desc.replaceAll("V$", "Ljava/net/URL;")));
+			currentNode.childList.add(new MethodInsnNode(INVOKESTATIC, URL_FACTORY_NAME, NEW_URL_METHOD_NAME, desc.replaceAll("V$", "Ljava/net/URL;"), false));
 			
 			// dump the output, if this is the root node.
 			if( currentNode.parent == null ) currentNode.accept(mv);
@@ -120,8 +120,8 @@ public static class URLMethodVisitor
 			// set the current node to the parent.
 			currentNode = currentNode.parent;
 		}
-		else if( currentNode != null ) currentNode.childList.add(new MethodInsnNode(opcode, owner, name, desc));
-		else mv.visitMethodInsn(opcode, owner, name, desc);
+		else if( currentNode != null ) currentNode.childList.add(new MethodInsnNode(opcode, owner, name, desc, itf));
+		else mv.visitMethodInsn(opcode, owner, name, desc, itf);
     }
 
 	

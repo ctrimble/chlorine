@@ -17,12 +17,11 @@ package com.github.ctrimble.chlorine.asm;
 
 import java.net.URL;
 
-import org.apache.commons.io.IOUtils;
 
 public class SimpleURLLoader
   implements URLLoader
 {
 	public String loadUrl(String spec) throws Exception {
-		return IOUtils.toString(new URL(spec));
+		return new String(new URL(spec).openStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
 	}
 }

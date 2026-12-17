@@ -21,7 +21,6 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLStreamHandler;
 
-import org.apache.commons.io.IOUtils;
 
 public class LabelURLStreamHandler
   extends URLStreamHandler
@@ -52,7 +51,7 @@ public class LabelURLStreamHandler
 		
 		@Override
 		public InputStream getInputStream() {
-			return IOUtils.toInputStream(label+"="+url.getPath());
+			return new java.io.ByteArrayInputStream((label+"="+url.getPath()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
 		}
 	  }
 }

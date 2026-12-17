@@ -15,7 +15,7 @@
  */
 package com.github.ctrimble.chlorine.asm;
 
-import static org.objectweb.asm.Opcodes.ASM4;
+import static org.objectweb.asm.Opcodes.ASM9;
 import static org.objectweb.asm.Opcodes.INVOKESPECIAL;
 
 import java.util.HashMap;
@@ -40,7 +40,7 @@ public class ClassLoaderAdapter extends ClassVisitor {
     	// TODO: add the two classloaders from javax.management
     }
 	public ClassLoaderAdapter(ClassVisitor next) {
-		super(ASM4, next);
+		super(ASM9, next);
 	}
 	
 	private String newSuperName = null;
@@ -77,14 +77,14 @@ public class ClassLoaderAdapter extends ClassVisitor {
 	  extends MethodVisitor
 	  {
 		public ConstructorVisitor(MethodVisitor mv) {
-			super(ASM4, mv);
+			super(ASM9, mv);
 		}
 
 		@Override
-		public void visitMethodInsn(int opcode, String owner, String name, String desc) {
+		public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean itf) {
 			if( opcode == INVOKESPECIAL &&  oldSuperName.equals(owner) && name.equals("<init>"))
-				mv.visitMethodInsn(opcode, newSuperName, name, desc);
-			else super.visitMethodInsn(opcode, owner, name, desc);
+				mv.visitMethodInsn(opcode, newSuperName, name, desc, itf);
+			else super.visitMethodInsn(opcode, owner, name, desc, itf);
 		}
 	  }
 }

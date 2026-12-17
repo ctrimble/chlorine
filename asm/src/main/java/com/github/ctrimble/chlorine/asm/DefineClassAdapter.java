@@ -15,7 +15,7 @@
  */
 package com.github.ctrimble.chlorine.asm;
 
-import static org.objectweb.asm.Opcodes.ASM4;
+import static org.objectweb.asm.Opcodes.ASM9;
 import static org.objectweb.asm.Opcodes.INVOKEVIRTUAL;
 import static org.objectweb.asm.Opcodes.GETFIELD;
 
@@ -55,7 +55,7 @@ public class DefineClassAdapter extends ClassVisitor {
 	private ClassReader source;
     private ClassByteLoader loader;
 	public DefineClassAdapter(ClassReader source, ClassByteLoader loader, ClassVisitor next) {
-		super(ASM4, next);
+		super(ASM9, next);
 		this.source = source;
 		this.loader = loader;
 	}
@@ -101,23 +101,23 @@ public class DefineClassAdapter extends ClassVisitor {
 	    extends MethodVisitor
 	{
 		public DefineClassVisitor(MethodVisitor mv) {
-			super(ASM4, mv);
+			super(ASM9, mv);
 		}
 		
 		@Override
-		public void visitMethodInsn(int opcode, String owner, String name, String desc) {
+		public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean itf) {
 			if( opcode == INVOKEVIRTUAL && "defineClass".equals(name) &&
 		        ( (DEFINE_CLASS_DESCS.contains(desc) && isClassLoader() ) ||
 		          (DEFINE_CLASS_SECURE_DESCS.contains(desc) && isSecureClassLoader() ) ) ) {
 				if( isURLClassLoader() )
-					mv.visitMethodInsn(opcode, CHLORINE_URL_CLASS_LOADER_NAME, CHLORINE_DEFINE_CLASS_NAME, desc);
+					mv.visitMethodInsn(opcode, CHLORINE_URL_CLASS_LOADER_NAME, CHLORINE_DEFINE_CLASS_NAME, desc, itf);
 				else if( isSecureClassLoader() )
-				    mv.visitMethodInsn(opcode, CHLORINE_SECURE_CLASS_LOADER_NAME, CHLORINE_DEFINE_CLASS_NAME, desc);
+				    mv.visitMethodInsn(opcode, CHLORINE_SECURE_CLASS_LOADER_NAME, CHLORINE_DEFINE_CLASS_NAME, desc, itf);
 				else if( isClassLoader() ) {
-					mv.visitMethodInsn(opcode, CHLORINE_CLASS_LOADER_NAME, CHLORINE_DEFINE_CLASS_NAME, desc);
+					mv.visitMethodInsn(opcode, CHLORINE_CLASS_LOADER_NAME, CHLORINE_DEFINE_CLASS_NAME, desc, itf);
 				}
 			}
-			else super.visitMethodInsn(opcode, owner, name, desc);
+			else super.visitMethodInsn(opcode, owner, name, desc, itf);
 		}
 
 	}
