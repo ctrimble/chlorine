@@ -98,6 +98,7 @@ public final class Sandbox {
     this.hostLoader = builder.hostLoader;
     this.shared = List.copyOf(builder.shared);
     this.hidden = Set.copyOf(builder.hidden);
+    if (builder.strictSharing) new SharedPackageCheck(hostLoader).check(shared);
     this.hostClassFiles = ClassFileLocator.of(hostLoader);
     this.visibility = new VisibilityLoader(this);
     this.loader = new SealedURLClassLoader(this, builder.name, builder.classpath.toArray(new URL[0]), visibility);
@@ -287,6 +288,7 @@ public final class Sandbox {
     private ClassLoader hostLoader = Sandbox.class.getClassLoader();
     private final Set<String> shared = new LinkedHashSet<>();
     private final Set<String> hidden = new LinkedHashSet<>(Set.of("java.lang.foreign"));
+    private boolean strictSharing = true;
 
     private Builder() {}
 
@@ -321,7 +323,8 @@ public final class Sandbox {
 
     /**
      * Lets sandboxed code use the host's classes in these packages and their subpackages.
-     * They are loaded by the host loader and are not rewritten.
+     * They are loaded by the host loader and are not rewritten, so shared code must not load
+     * or define classes on behalf of sandboxed code. See {@link #strictSharing(boolean)}.
      */
     public Builder share(String... packageNames) {
       for (String packageName : packageNames) {
@@ -330,6 +333,18 @@ public final class Sandbox {
         }
         shared.add(packageName.endsWith(".") ? packageName : packageName + ".");
       }
+      return this;
+    }
+
+    /**
+     * Whether {@link #build()} refuses shared packages that could load classes outside the
+     * rules. On by default: a shared class that is a class loader, creates one, or defines
+     * classes makes {@code build()} throw. The check reads class files, so it can't see shared
+     * code that reaches a loader through reflection. Turn it off only for shared code you trust
+     * not to load classes for sandboxed code.
+     */
+    public Builder strictSharing(boolean strictSharing) {
+      this.strictSharing = strictSharing;
       return this;
     }
 
