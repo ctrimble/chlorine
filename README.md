@@ -1,13 +1,20 @@
 Chlorine
 ========
 
-Chlorine is a Java class loader that rewrites code as it loads it. You write
-find-and-replace rules for method calls, and every class loaded through Chlorine
-gets those rules applied before it runs. In a Chlorine sandbox, loaded code can't
-get around the rules by creating its own class loaders, defining classes from
-bytes or using reflection and method handles.
+Chlorine rewrites method calls in Java code as the JVM loads it. You write
+find-and-replace rules for method calls, and Chlorine applies them before the
+code runs. It comes two ways:
 
-Chlorine needs Java 25 or later and uses [ASM](https://asm.ow2.io) 9.
+- **A sandbox class loader.** Load code through it and that code is trapped:
+  it can't get around the rules by creating its own class loaders, defining
+  classes from bytes or using reflection and method handles.
+- **A Java agent.** Start the JVM with it and the rules apply to every class
+  the JVM loads, from any class loader.
+
+Chlorine needs Java 25 or later. The build is tested on Java 25, the current
+LTS, and Java 27, the newest release. The class loader version uses
+[ASM](https://asm.ow2.io) 9; the agent uses only the JDK's own class-file API
+(`java.lang.classfile`).
 
 Modules
 -------
@@ -16,15 +23,27 @@ Modules
 | --- | --- | --- |
 | `core` | `com.xiantrimble.chlorine:chlorine-core` | The small runtime that rewritten code calls. |
 | `asm` | `com.xiantrimble.chlorine:chlorine-asm` | Rules, the rewriting class loader and the sandbox. |
+| `agent` | `com.xiantrimble.chlorine:chlorine-agent` | The Java agent. It depends on nothing outside the JDK. |
 | `demo` | `com.xiantrimble.chlorine:chlorine-demo` | The success-or-failure challenge. |
 
 Nothing is published yet. Build it with `mvn install` and depend on
-`chlorine-asm` at `0.0.1-SNAPSHOT`.
+`chlorine-asm` or `chlorine-agent` at `0.0.1-SNAPSHOT`.
+
+### Which one to use
+
+| | Sandbox | Agent |
+| --- | --- | --- |
+| Applies to | Code you load through it | Every class the JVM loads |
+| Started by | Your program, at run time | `-javaagent`, or attaching to a running JVM |
+| Reflection and method handles | Sealed: they land on the replacement | The redirected method's own body is replaced, so they land there too |
+| New class loaders and hidden classes | Rewritten through the sandbox | Every loader is rewritten; hidden classes still reach the replaced body |
+| Limits what code can see | Yes: only shared packages and `java.base` | No |
+| Rule features | Redirect, deny, rebase, forbid, raw ASM | Redirect |
 
 Rules
 -----
 
-A `RuleSet` says which calls to change. Each rule names a method by its owner,
+The class loader and the sandbox take a `RuleSet`, which says which calls to change. Each rule names a method by its owner,
 name and JVM descriptor:
 
 ```java
@@ -71,8 +90,9 @@ use reflection to reach code the rules never saw.
 Sandbox
 -------
 
-`Sandbox` is the option that can't be escaped. It applies your rules plus its
-own to every class it loads:
+`Sandbox` is the class loader to use when the loaded code shouldn't be able to
+get around the rules. It applies your rules plus its own to every class it
+loads:
 
 ```java
 import com.xiantrimble.chlorine.sandbox.Sandbox;
@@ -118,6 +138,21 @@ Sandbox.builder()
     ...
 ```
 
+### The host loader
+
+Shared packages come from the loader that loaded Chlorine. To share classes
+from another loader, such as a plugin or web application loader, name it:
+
+```java
+Sandbox.builder()
+    .share("com.example.api")
+    .hostLoader(pluginLoader)
+    ...
+```
+
+The loader may hand out classes its parents defined; sandboxed code sees
+whatever class the host loader returns for a shared name.
+
 ### What the sandbox doesn't cover
 
 - **Fields:** Chlorine rewrites method calls and mediates class loading, not
@@ -132,6 +167,83 @@ Sandbox.builder()
 - **The JVM itself:** Java agents, JVM flags, attaching to the running JVM and
   native code that is already loaded are outside Chlorine. Run the JVM with
   `-XX:+DisableAttachMechanism` when that matters.
+
+Agent
+-----
+
+`chlorine-agent` is a `java.lang.instrument` agent. Its rules are an
+`AgentRules`, which redirect static methods, instance methods and constructors
+to public static methods, as `RuleSet` does:
+
+```java
+import java.util.function.Supplier;
+
+import com.xiantrimble.chlorine.agent.AgentRules;
+import com.xiantrimble.chlorine.agent.Member;
+
+public class ClockRules implements Supplier<AgentRules> {
+  @Override
+  public AgentRules get() {
+    return AgentRules.builder()
+        .redirectStatic(
+            Member.of(System.class, "currentTimeMillis", "()J"),
+            Member.of(FixedClock.class, "millis", "()J"))
+        .build();
+  }
+}
+```
+
+Start the JVM with the agent and the name of that class:
+
+```
+java -javaagent:chlorine-agent.jar=com.example.ClockRules -cp app.jar com.example.Main
+```
+
+The agent can also be attached to a running JVM, which loads it through
+`agentmain`, and a program that holds an `Instrumentation` can call
+`ChlorineAgent.install(instrumentation, rules)`. Either way, classes that are
+already loaded are rewritten too.
+
+What the agent does:
+
+- **The redirected method itself:** when a class that declares a redirected
+  method loads, the method's body is replaced with a call to its replacement.
+  Whatever reaches the method lands on the replacement: direct calls,
+  reflection, method handles, lambdas, copies of the class in new class loaders
+  and hidden classes, which the JVM never shows to agents.
+- **Call sites:** in every class it sees, calls to a redirected method are
+  rewritten, so a call to an instance method goes to the replacement even when
+  the receiver overrides it, and `new` of a redirected constructor calls its
+  factory.
+- **Constants:** method handle constants and bootstrap arguments that name a
+  redirected member are rewritten, which covers method references.
+- **Failing closed:** a method it can't rewrite safely throws `LinkageError`
+  instead of running.
+
+The rules are records of immutable collections and the agent keeps no
+reference to its `Instrumentation`, so the running program can't change them.
+
+### What the agent doesn't cover
+
+- **Fields:** like the sandbox, the agent rewrites method calls, not field
+  reads and writes. It also doesn't limit reflection, so code can set another
+  class's private fields with `setAccessible`. Keep state you need to protect
+  in a named module that doesn't open its packages.
+- **JDK methods:** classes loaded by the boot and platform loaders aren't
+  rewritten, because their code can't call yours. A rule on a JDK method
+  rewrites calls to it in your classes, but reflection or a method handle
+  reaches the JDK method itself.
+- **Call sites by owner:** a call is rewritten when the class it names is the
+  redirected method's owner. A call through a subclass that inherits the
+  method reaches the replaced body anyway, but one through a subclass that
+  overrides it runs the override.
+- **Constructors through reflection:** `Constructor.newInstance` and
+  `Class.newInstance` still run a redirected constructor.
+- **Replacements** must not call the method they replace, or the call comes
+  back to the replacement.
+- **The JVM itself:** run it with `-XX:+DisableAttachMechanism` so no other
+  agent can be attached, and `--illegal-native-access=deny` so code can't load
+  native libraries.
 
 The challenge
 -------------
@@ -149,9 +261,13 @@ jbang challenge@ctrimble/chlorine Attack.java
 Building
 --------
 
+Building needs JDK 25 or later:
+
 ```
 mvn install
 ```
+
+The agent's jar is `agent/target/chlorine-agent-0.0.1-SNAPSHOT.jar`.
 
 License
 -------
