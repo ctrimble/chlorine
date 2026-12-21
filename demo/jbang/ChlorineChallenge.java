@@ -1,5 +1,5 @@
 ///usr/bin/env jbang "$0" "$@" ; exit $?
-//JAVA 17+
+//JAVA 25+
 //JAVA_OPTIONS -XX:+DisableAttachMechanism
 //DEPS org.ow2.asm:asm:9.11.1
 //DEPS org.ow2.asm:asm-tree:9.11.1

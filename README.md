@@ -7,7 +7,7 @@ gets those rules applied before it runs. In a Chlorine sandbox, loaded code can'
 get around the rules by creating its own class loaders, defining classes from
 bytes or using reflection and method handles.
 
-Chlorine needs Java 17 or later and uses [ASM](https://asm.ow2.io) 9.
+Chlorine needs Java 25 or later and uses [ASM](https://asm.ow2.io) 9.
 
 Modules
 -------
