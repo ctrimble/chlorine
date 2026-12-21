@@ -34,6 +34,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.net.URLStreamHandlerFactory;
@@ -90,6 +91,9 @@ public final class Seal {
     if (Modifier.isAbstract(declaring.getModifiers())) {
       throw new InstantiationException(declaring.getName());
     }
+    if (declaring.isEnum()) {
+      throw new IllegalArgumentException("Cannot reflectively create enum objects");
+    }
     MethodHandle handle = caller.unreflectConstructor(constructor);
     handle = sandbox.seal(handle, MethodRef.of(constructor), Kind.CONSTRUCTOR, caller);
     Object[] actual = args == null ? new Object[0] : args;
@@ -116,8 +120,31 @@ public final class Seal {
   /** Stands in for {@link InvocationHandler#invokeDefault(Object, Method, Object...)}. */
   public static Object invokeDefault(Object proxy, Method method, Object[] args, Lookup caller) throws Throwable {
     Sandbox sandbox = Sealing.sandbox(caller);
-    sandbox.checkReflective(method.getDeclaringClass());
-    return InvocationHandler.invokeDefault(proxy, method, args == null ? new Object[0] : args);
+    Class<?> declaring = method.getDeclaringClass();
+    sandbox.checkReflective(declaring);
+    Object[] actual = args == null ? new Object[0] : args;
+    // invokeDefault is caller-sensitive: bind it to the sandboxed caller, not to this class.
+    MethodHandle invoker = caller.findStatic(InvocationHandler.class, "invokeDefault",
+        MethodType.methodType(Object.class, Object.class, Method.class, Object[].class));
+    if (!sandbox.redirects(MethodRef.of(method), Kind.INSTANCE)) {
+      return invoker.invoke(proxy, method, actual);
+    }
+    // Let the JDK check the proxy, the method and the arguments as it would, then run the
+    // replacement in place of the default method.
+    if (proxy == null || !Proxy.isProxyClass(proxy.getClass())) {
+      throw new IllegalArgumentException("'proxy' is not a proxy instance");
+    }
+    if (!method.isDefault() || !declaring.isInstance(proxy)) {
+      throw new IllegalArgumentException(method + " is not a default method of a proxy interface of " + proxy.getClass());
+    }
+    checkArguments(method.getParameterTypes(), actual);
+    MethodType type = MethodType.methodType(method.getReturnType(), method.getParameterTypes())
+        .insertParameterTypes(0, declaring);
+    MethodHandle original = MethodHandles.insertArguments(invoker, 1, method)
+        .asCollector(Object[].class, method.getParameterCount())
+        .asType(type);
+    MethodHandle sealed = sandbox.seal(original, MethodRef.of(method), Kind.INSTANCE, caller);
+    return sealed.asFixedArity().invokeWithArguments(prepend(proxy, actual));
   }
 
   /** Stands in for {@link AccessibleObject#setAccessible(boolean)}. */
@@ -190,7 +217,7 @@ public final class Seal {
     Sandbox sandbox = Sealing.sandbox(caller);
     sandbox.checkReflective(refc);
     MethodHandle handle = lookup.findSpecial(refc, name, type, specialCaller);
-    return sandbox.seal(handle, lookup, refc, name, Kind.INSTANCE, caller);
+    return sandbox.sealSpecial(handle, lookup, refc, name, caller);
   }
 
   /** Stands in for {@link Lookup#findConstructor}. */
@@ -224,7 +251,9 @@ public final class Seal {
       throws IllegalAccessException {
     Sandbox sandbox = Sealing.sandbox(caller);
     sandbox.checkReflective(method.getDeclaringClass());
-    return sandbox.seal(lookup.unreflectSpecial(method, specialCaller), MethodRef.of(method), Kind.INSTANCE, caller);
+    MethodRef member = MethodRef.of(method);
+    MethodHandle handle = lookup.unreflectSpecial(method, specialCaller);
+    return sandbox.keepsSpecial(member) ? handle : sandbox.seal(handle, member, Kind.INSTANCE, caller);
   }
 
   /** Stands in for {@link Lookup#unreflectConstructor}. */

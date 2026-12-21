@@ -16,14 +16,8 @@
 package com.xiantrimble.chlorine.rewrite;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
-import java.net.JarURLConnection;
-import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.security.CodeSigner;
-import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -72,41 +66,41 @@ public class RewritingClassLoader extends URLClassLoader {
   @Override
   protected Class<?> findClass(String name) throws ClassNotFoundException {
     String path = name.replace('.', '/') + ".class";
-    URL resource = findResource(path);
-    if (resource == null) throw new ClassNotFoundException(name);
-    byte[] original;
-    try (InputStream in = resource.openStream()) {
-      original = in.readAllBytes();
+    URL url = findResource(path);
+    if (url == null) throw new ClassNotFoundException(name);
+    ClassResource resource;
+    try {
+      resource = ClassResource.read(url, path);
     } catch (IOException e) {
       throw new ClassNotFoundException(name, e);
     }
-    byte[] rewritten = rewriter.rewrite(original);
-    int dot = name.lastIndexOf('.');
-    if (dot > 0) {
-      String packageName = name.substring(0, dot);
-      if (getDefinedPackage(packageName) == null) {
-        try {
-          definePackage(packageName, null, null, null, null, null, null, null);
-        } catch (IllegalArgumentException alreadyDefined) {
-          // another thread defined it first
-        }
-      }
-    }
-    CodeSource source = new CodeSource(codeBase(resource, path), (CodeSigner[]) null);
-    return defineClass(name, rewritten, 0, rewritten.length, source);
+    byte[] rewritten = rewriter.rewrite(resource.bytes());
+    definePackageFor(name, resource);
+    return defineClass(name, rewritten, 0, rewritten.length, resource.codeSource());
   }
 
-  private static URL codeBase(URL resource, String path) {
-    try {
-      if ("jar".equals(resource.getProtocol())) {
-        return ((JarURLConnection) resource.openConnection()).getJarFileURL();
+  /** Defines the package the way {@link URLClassLoader} does, from the jar's manifest, and enforces sealing. */
+  private void definePackageFor(String className, ClassResource resource) {
+    int dot = className.lastIndexOf('.');
+    if (dot <= 0) return;
+    String packageName = className.substring(0, dot);
+    URL codeBase = resource.codeSource().getLocation();
+    Package defined = getDefinedPackage(packageName);
+    if (defined == null) {
+      try {
+        if (resource.manifest() != null) {
+          definePackage(packageName, resource.manifest(), codeBase);
+        } else {
+          definePackage(packageName, null, null, null, null, null, null, null);
+        }
+        return;
+      } catch (IllegalArgumentException alreadyDefined) {
+        // another thread defined it first
+        defined = getDefinedPackage(packageName);
       }
-      String spec = resource.toExternalForm();
-      return spec.endsWith(path) ? new URL(spec.substring(0, spec.length() - path.length())) : resource;
-    } catch (MalformedURLException e) {
-      return resource;
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
+    }
+    if (defined != null && defined.isSealed() && !defined.isSealed(codeBase)) {
+      throw new SecurityException("sealing violation: package " + packageName + " is sealed");
     }
   }
 

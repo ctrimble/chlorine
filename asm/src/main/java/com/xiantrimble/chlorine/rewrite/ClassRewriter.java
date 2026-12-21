@@ -79,8 +79,12 @@ public final class ClassRewriter {
   private final Hierarchy hierarchy;
 
   public ClassRewriter(RuleSet rules, ClassFileLocator locator) {
+    this(rules, new Hierarchy(locator));
+  }
+
+  private ClassRewriter(RuleSet rules, Hierarchy hierarchy) {
     this.rules = rules;
-    this.hierarchy = new Hierarchy(locator);
+    this.hierarchy = hierarchy;
   }
 
   public RuleSet rules() {
@@ -94,6 +98,12 @@ public final class ClassRewriter {
   public byte[] rewrite(byte[] classFile) {
     if (rules.isEmpty()) return classFile;
     ClassReader reader = new ClassReader(classFile);
+    // The class itself may be defined from bytes the locator can't find, so let the
+    // hierarchy see it directly.
+    return new ClassRewriter(rules, hierarchy.including(reader.getClassName(), classFile)).rewrite(reader, classFile);
+  }
+
+  private byte[] rewrite(ClassReader reader, byte[] classFile) {
     checkForbidden(reader, classFile);
     ClassNode node = new ClassNode(Opcodes.ASM9);
     reader.accept(node, 0);
