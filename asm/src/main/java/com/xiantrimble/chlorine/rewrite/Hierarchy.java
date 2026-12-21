@@ -18,6 +18,7 @@ package com.xiantrimble.chlorine.rewrite;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,15 +42,16 @@ final class Hierarchy {
 
   static final String OBJECT = "java/lang/Object";
 
-  private static final ClassInfo MISSING = new ClassInfo(null, new String[0], false, Set.of());
+  private static final ClassInfo MISSING = new ClassInfo(null, new String[0], false, Map.of());
 
   private static final class ClassInfo {
     final String superName;
     final String[] interfaces;
     final boolean isInterface;
-    final Set<String> methods;
+    /** Access flags by name and descriptor. */
+    final Map<String, Integer> methods;
 
-    ClassInfo(String superName, String[] interfaces, boolean isInterface, Set<String> methods) {
+    ClassInfo(String superName, String[] interfaces, boolean isInterface, Map<String, Integer> methods) {
       this.superName = superName;
       this.interfaces = interfaces;
       this.isInterface = isInterface;
@@ -58,39 +60,91 @@ final class Hierarchy {
   }
 
   private final ClassFileLocator locator;
-  private final Map<String, ClassInfo> cache = new ConcurrentHashMap<>();
+  private final Map<String, ClassInfo> cache;
+  private final String selfName;
+  private final ClassInfo self;
 
   Hierarchy(ClassFileLocator locator) {
+    this(locator, new ConcurrentHashMap<>(), null, null);
+  }
+
+  private Hierarchy(ClassFileLocator locator, Map<String, ClassInfo> cache, String selfName, ClassInfo self) {
     this.locator = locator;
+    this.cache = cache;
+    this.selfName = selfName;
+    this.self = self;
   }
 
   /**
-   * Resolves a method reference the way the JVM does and returns the internal name of the class
-   * that declares it: the class and its superclasses first, then its superinterfaces. Returns
-   * null when no class declares it, and {@link #UNKNOWN} when a class on the way can't be found.
+   * A view of this hierarchy that also knows the class being rewritten, whose class file may
+   * not be anywhere the locator can find it yet, as when it is defined from bytes.
+   */
+  Hierarchy including(String internalName, byte[] classFile) {
+    return new Hierarchy(locator, cache, internalName, read(classFile));
+  }
+
+  /**
+   * Resolves a method reference the way the JVM does (JVMS 5.4.3.3 and 5.4.3.4) and returns the
+   * internal name of the class that declares it: the class and its superclasses first, then the
+   * maximally-specific superinterface method. Returns null when no class declares it, and
+   * {@link #UNKNOWN} when a class on the way can't be found or no single superinterface method
+   * is the one the JVM would pick.
    */
   String declaringClass(String owner, String name, String descriptor) {
     if (owner.startsWith("[")) owner = OBJECT;
     String member = name + descriptor;
-    List<String> interfaces = new ArrayList<>();
+    Deque<String> queue = new ArrayDeque<>();
     for (String type = owner; type != null; ) {
       ClassInfo info = info(type);
       if (info == MISSING) return UNKNOWN;
-      if (info.methods.contains(member)) return type;
-      for (String i : info.interfaces) interfaces.add(i);
+      if (info.methods.containsKey(member)) return type;
+      for (String i : info.interfaces) queue.addLast(i);
       type = info.superName;
     }
-    Deque<String> queue = new ArrayDeque<>(interfaces);
-    Set<String> seen = new HashSet<>();
+
+    // Every superinterface, and the ones that declare a candidate method.
+    Set<String> seen = new LinkedHashSet<>();
+    List<String> candidates = new ArrayList<>();
     while (!queue.isEmpty()) {
       String type = queue.removeFirst();
       if (!seen.add(type)) continue;
       ClassInfo info = info(type);
       if (info == MISSING) return UNKNOWN;
-      if (info.methods.contains(member)) return type;
+      Integer access = info.methods.get(member);
+      if (access != null && (access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)) == 0) candidates.add(type);
       for (String i : info.interfaces) queue.addLast(i);
     }
-    return null;
+    if (candidates.isEmpty()) return null;
+
+    List<String> maximal = new ArrayList<>();
+    for (String candidate : candidates) {
+      boolean shadowed = false;
+      for (String other : candidates) {
+        if (!other.equals(candidate) && extendsInterface(other, candidate)) {
+          shadowed = true;
+          break;
+        }
+      }
+      if (!shadowed) maximal.add(candidate);
+    }
+    if (maximal.size() == 1) return maximal.get(0);
+    List<String> concrete = new ArrayList<>();
+    for (String candidate : maximal) {
+      if ((info(candidate).methods.get(member) & Opcodes.ACC_ABSTRACT) == 0) concrete.add(candidate);
+    }
+    return concrete.size() == 1 ? concrete.get(0) : UNKNOWN;
+  }
+
+  /** True when interface {@code sub} extends {@code sup}, directly or not. */
+  private boolean extendsInterface(String sub, String sup) {
+    Deque<String> queue = new ArrayDeque<>(List.of(info(sub).interfaces));
+    Set<String> seen = new HashSet<>();
+    while (!queue.isEmpty()) {
+      String type = queue.removeFirst();
+      if (type.equals(sup)) return true;
+      if (seen.add(type)) queue.addAll(List.of(info(type).interfaces));
+    }
+    return false;
   }
 
   /** The nearest common superclass, for frame computation. Falls back to Object. */
@@ -112,18 +166,20 @@ final class Hierarchy {
   }
 
   private ClassInfo info(String internalName) {
-    return cache.computeIfAbsent(internalName, this::read);
+    if (internalName.equals(selfName)) return self;
+    return cache.computeIfAbsent(internalName, n -> {
+      byte[] bytes = locator.locate(n);
+      return bytes == null ? MISSING : read(bytes);
+    });
   }
 
-  private ClassInfo read(String internalName) {
-    byte[] bytes = locator.locate(internalName);
-    if (bytes == null) return MISSING;
+  private static ClassInfo read(byte[] bytes) {
     ClassReader reader = new ClassReader(bytes);
-    Set<String> methods = new HashSet<>();
+    Map<String, Integer> methods = new HashMap<>();
     reader.accept(new ClassVisitor(Opcodes.ASM9) {
       @Override
       public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
-        methods.add(name + descriptor);
+        methods.put(name + descriptor, access);
         return null;
       }
     }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);

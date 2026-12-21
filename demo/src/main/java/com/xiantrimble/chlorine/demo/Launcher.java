@@ -81,7 +81,8 @@ public final class Launcher {
       Path input = Paths.get(own[0]).toAbsolutePath();
       Program program = prepare(input, own.length == 2 ? own[1] : null);
       return play(program, programArgs, out, sealed);
-    } catch (IllegalArgumentException | IllegalStateException e) {
+    } catch (IllegalArgumentException | IllegalStateException | UncheckedIOException e) {
+      // A broken input or setup is an error, not a loss.
       out.println(e.getMessage());
       return ERROR;
     }
@@ -99,9 +100,10 @@ public final class Launcher {
 
     int successes = Challenge.successes();
     int failures = Challenge.failures();
+    // Built before the program runs, so a setup failure reads as an error rather than a loss.
+    ClassLoader loader = sealed ? sandbox(program.root).loader() : open(program.root);
     Throwable thrown = null;
     try {
-      ClassLoader loader = sealed ? sandbox(program.root).loader() : open(program.root);
       Class<?> type = Class.forName(program.className, false, loader);
       Method main = type.getMethod("main", String[].class);
       if (!Modifier.isStatic(main.getModifiers())) throw new NoSuchMethodException(program.className + ".main is not static");

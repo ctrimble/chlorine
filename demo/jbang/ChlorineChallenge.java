@@ -6,6 +6,7 @@
 //DEPS org.ow2.asm:asm-util:9.11.1
 //DEPS org.ow2.asm:asm-analysis:9.11.1
 //SOURCES ../../asm/src/main/java/com/xiantrimble/chlorine/rewrite/ClassFileLocator.java
+//SOURCES ../../asm/src/main/java/com/xiantrimble/chlorine/rewrite/ClassResource.java
 //SOURCES ../../asm/src/main/java/com/xiantrimble/chlorine/rewrite/ClassRewriter.java
 //SOURCES ../../asm/src/main/java/com/xiantrimble/chlorine/rewrite/Hierarchy.java
 //SOURCES ../../asm/src/main/java/com/xiantrimble/chlorine/rewrite/MethodRef.java

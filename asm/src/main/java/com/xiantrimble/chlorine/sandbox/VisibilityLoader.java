@@ -40,9 +40,15 @@ final class VisibilityLoader extends ClassLoader {
   @Override
   protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
     if (!sandbox.mayLink(name)) throw new ClassNotFoundException(name);
-    Class<?> type = sandbox.isPlatformName(name)
-        ? Class.forName(name, false, null)
-        : Class.forName(name, false, sandbox.hostLoader());
+    Class<?> type;
+    if (Sandbox.isLinkable(name)) {
+      // Rewritten code links to the Chlorine classes this sandbox runs on, wherever the host is.
+      type = Class.forName(name, false, Sandbox.class.getClassLoader());
+    } else if (sandbox.isPlatformName(name)) {
+      type = Class.forName(name, false, null);
+    } else {
+      type = Class.forName(name, false, sandbox.hostLoader());
+    }
     if (!sandbox.isVisible(type)) throw new ClassNotFoundException(name);
     return type;
   }

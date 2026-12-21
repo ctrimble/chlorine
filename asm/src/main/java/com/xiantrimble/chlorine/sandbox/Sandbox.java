@@ -178,7 +178,20 @@ public final class Sandbox {
       String packageName = type.getPackageName();
       return JAVA_BASE.isExported(packageName) && !hidden.contains(packageName);
     }
-    return type.getClassLoader() == hostLoader && (LINKABLE.contains(type.getName()) || isShared(type.getName()));
+    String name = type.getName();
+    if (LINKABLE.contains(name)) return type.getClassLoader() == Sandbox.class.getClassLoader();
+    if (!isShared(name)) return false;
+    // The host loader may hand out a class its parent defined, so compare with what it returns.
+    try {
+      return Class.forName(name, false, hostLoader) == type;
+    } catch (ClassNotFoundException | LinkageError e) {
+      return false;
+    }
+  }
+
+  /** True when {@code name} is one of the Chlorine classes rewritten code calls. */
+  static boolean isLinkable(String name) {
+    return LINKABLE.contains(name);
   }
 
   /**
@@ -218,8 +231,33 @@ public final class Sandbox {
     return original.isVarargsCollector() ? target.asVarargsCollector(type.lastParameterType()) : target;
   }
 
+  /** True when the rules redirect or deny {@code member} for calls of this kind. */
+  boolean redirects(MethodRef member, Kind kind) {
+    Redirect redirect = rules.redirectFor(member);
+    return redirect != null && redirect.kind() == kind;
+  }
+
+  /**
+   * True when a super call to {@code member} stays as it is. The rewriter leaves those
+   * {@code invokespecial} calls alone, so special method handles for them must too, or a
+   * {@code findSpecial} stand-in for {@code super.m()} would call the override again.
+   */
+  boolean keepsSpecial(MethodRef member) {
+    return rules.keepsSuperCalls(member);
+  }
+
+  /** Seals a special handle, as {@link Lookup#findSpecial} makes for a super call. */
+  MethodHandle sealSpecial(MethodHandle original, Lookup lookup, Class<?> refc, String name, Lookup caller) {
+    return seal(original, lookup, refc, name, Kind.INSTANCE, caller, true);
+  }
+
   /** Seals a handle {@code lookup} produced for a member named {@code name} of {@code refc}. */
   MethodHandle seal(MethodHandle original, Lookup lookup, Class<?> refc, String name, Kind kind, Lookup caller) {
+    return seal(original, lookup, refc, name, kind, caller, false);
+  }
+
+  private MethodHandle seal(MethodHandle original, Lookup lookup, Class<?> refc, String name, Kind kind,
+      Lookup caller, boolean special) {
     Class<?> declaring;
     MethodType type;
     try {
@@ -233,7 +271,9 @@ public final class Sandbox {
       if (kind == Kind.CONSTRUCTOR) type = type.changeReturnType(void.class);
     }
     checkReflective(declaring);
-    return seal(original, MethodRef.of(declaring, name, type.toMethodDescriptorString()), kind, caller);
+    MethodRef member = MethodRef.of(declaring, name, type.toMethodDescriptorString());
+    if (special && keepsSpecial(member)) return original;
+    return seal(original, member, kind, caller);
   }
 
   /** The replacement for a redirected member, as a method handle. */
