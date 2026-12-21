@@ -140,7 +140,7 @@ public class SandboxTest {
       String classpath = Stream.of(Target.class, RewritingClassLoader.class, Dispatch.class)
           .map(SandboxTest::location)
           .collect(Collectors.joining(java.io.File.pathSeparator));
-      List<String> args = new ArrayList<>(Arrays.asList("-d", output.toString(), "-cp", classpath, "--release", "17"));
+      List<String> args = new ArrayList<>(Arrays.asList("-d", output.toString(), "-cp", classpath, "--release", "25"));
       args.addAll(files);
       JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
       if (javac.run(null, null, null, args.toArray(new String[0])) != 0) {
