@@ -1,0 +1,54 @@
+<?xml version="1.0"?>
+<project xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd" xmlns="http://maven.apache.org/POM/4.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <artifactId>chlorine-parent</artifactId>
+    <groupId>com.xiantrimble.chlorine</groupId>
+    <version>0.0.1-SNAPSHOT</version>
+  </parent>
+  <artifactId>chlorine-agent</artifactId>
+  <name>Chlorine :: Agent</name>
+  <description>A Java agent that applies call rules to every class the JVM loads, using the JDK's class-file API.</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>junit</groupId>
+      <artifactId>junit</artifactId>
+    </dependency>
+    <!-- Only so the agent's tests can run the class loader version's attacks. -->
+    <dependency>
+      <groupId>com.xiantrimble.chlorine</groupId>
+      <artifactId>chlorine-asm</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <!-- The tests start JVMs with the test class path, so it must be the real one. -->
+          <useManifestOnlyJar>false</useManifestOnlyJar>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <version>3.5.1</version>
+        <configuration>
+          <archive>
+            <manifestEntries>
+              <Premain-Class>com.xiantrimble.chlorine.agent.ChlorineAgent</Premain-Class>
+              <Agent-Class>com.xiantrimble.chlorine.agent.ChlorineAgent</Agent-Class>
+              <Can-Retransform-Classes>true</Can-Retransform-Classes>
+            </manifestEntries>
+          </archive>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>
