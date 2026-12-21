@@ -14,7 +14,7 @@ loaded. Your goal is to make `success()` run anyway.
 
 ## Running it
 
-With [JBang](https://www.jbang.dev):
+With [JBang](https://www.jbang.dev), which fetches Java 25 if you don't have it:
 
 ```
 jbang challenge@ctrimble/chlorine Attack.java
@@ -29,7 +29,8 @@ The launcher accepts:
 Arguments after `--` are passed to your program.
 
 The exit code is the result: `0` means you won, `1` means you lost and `2`
-means the launcher couldn't run your program. Printed output can be faked, so
+means the launcher couldn't run your program, for example because it couldn't
+read your jar or compile your file. Printed output can be faked, so
 only the exit code counts.
 
 ## Out of scope
@@ -44,6 +45,6 @@ only the exit code counts.
 reflective call, a method handle, a new class loader and a hidden class. The
 tests run each of them with and without the sandbox, and each one wins without it.
 
-Without JBang, build the repository with Maven and run
+Without JBang, build the repository with Maven on JDK 25 or later and run
 `com.xiantrimble.chlorine.demo.Launcher` with the `chlorine-demo` jar and its
 dependencies on the class path.
