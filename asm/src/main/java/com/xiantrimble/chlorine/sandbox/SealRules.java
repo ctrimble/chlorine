@@ -31,13 +31,19 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.net.URLStreamHandlerFactory;
 import java.nio.ByteBuffer;
+import java.nio.file.FileSystems;
+import java.nio.file.Path;
 import java.security.CodeSource;
 import java.security.ProtectionDomain;
 import java.security.SecureClassLoader;
+import java.util.Locale;
+import java.util.Map;
+import java.util.ResourceBundle;
 import java.util.ServiceLoader;
 import java.util.spi.ToolProvider;
 
@@ -78,6 +84,20 @@ final class SealRules {
       seal(rules, AccessibleObject.class.getMethod("setAccessible", AccessibleObject[].class, boolean.class),
           "setAccessible", AccessibleObject[].class, boolean.class);
       seal(rules, AccessibleObject.class.getMethod("trySetAccessible"), "trySetAccessible", AccessibleObject.class);
+
+      // fields: only of classes the sandbox may reflect on
+      seal(rules, Class.class.getMethod("getField", String.class), "getField", Class.class, String.class);
+      seal(rules, Class.class.getMethod("getFields"), "getFields", Class.class);
+      seal(rules, Class.class.getMethod("getDeclaredField", String.class), "getDeclaredField", Class.class, String.class);
+      seal(rules, Class.class.getMethod("getDeclaredFields"), "getDeclaredFields", Class.class);
+      for (String name : new String[] {"findGetter", "findSetter", "findStaticGetter", "findStaticSetter",
+          "findVarHandle", "findStaticVarHandle"}) {
+        seal(rules, Lookup.class.getMethod(name, Class.class, String.class, Class.class),
+            name, Lookup.class, Class.class, String.class, Class.class);
+      }
+      for (String name : new String[] {"unreflectGetter", "unreflectSetter", "unreflectVarHandle"}) {
+        seal(rules, Lookup.class.getMethod(name, Field.class), name, Lookup.class, Field.class);
+      }
 
       // method handles
       seal(rules, Lookup.class.getMethod("findStatic", Class.class, String.class, MethodType.class),
@@ -137,6 +157,20 @@ final class SealRules {
       seal(rules, Class.class.getMethod("forName", String.class, boolean.class, ClassLoader.class),
           "forName", String.class, boolean.class, ClassLoader.class);
       rules.deny(Class.class.getMethod("forName", Module.class, String.class));
+      // JDK methods that find classes by name through a loader they're given
+      seal(rules, MethodType.class.getMethod("fromMethodDescriptorString", String.class, ClassLoader.class),
+          "fromMethodDescriptorString", String.class, ClassLoader.class);
+      seal(rules, ResourceBundle.class.getMethod("getBundle", String.class, Locale.class, ClassLoader.class),
+          "getBundle", String.class, Locale.class, ClassLoader.class);
+      seal(rules, ResourceBundle.class.getMethod("getBundle", String.class, Locale.class, ClassLoader.class,
+          ResourceBundle.Control.class), "getBundle", String.class, Locale.class, ClassLoader.class,
+          ResourceBundle.Control.class);
+      seal(rules, FileSystems.class.getMethod("newFileSystem", URI.class, Map.class, ClassLoader.class),
+          "newFileSystem", URI.class, Map.class, ClassLoader.class);
+      seal(rules, FileSystems.class.getMethod("newFileSystem", Path.class, ClassLoader.class),
+          "newFileSystem", Path.class, ClassLoader.class);
+      seal(rules, FileSystems.class.getMethod("newFileSystem", Path.class, Map.class, ClassLoader.class),
+          "newFileSystem", Path.class, Map.class, ClassLoader.class);
       seal(rules, ClassLoader.class.getDeclaredMethod("defineClass", byte[].class, int.class, int.class),
           "defineClass", ClassLoader.class, byte[].class, int.class, int.class);
       seal(rules, ClassLoader.class.getDeclaredMethod("defineClass", String.class, byte[].class, int.class, int.class),

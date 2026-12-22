@@ -160,7 +160,9 @@ whatever class the host loader returns for a shared name.
   isn't redirected, and a shared or `java.base` class that exposes a public,
   mutable field (or a non-final `static`) can have it read and set from the
   sandbox. `setAccessible` and `privateLookupIn` stay sealed, so a class's
-  private fields are still its own.
+  private fields are still its own, and field reflection and field method
+  handles only work on the sandbox's own classes, shared classes and
+  `java.base`.
 - **Shared code** is the host's own code and runs without the rules.
 - **The host classpath:** classes that are also on the host's classpath can be
   reached there, so keep the sandbox's classpath off it.
