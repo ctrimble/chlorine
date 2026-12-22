@@ -60,10 +60,11 @@ public class AgentAttackTest {
       "NewURLClassLoader", "ReflectedURLClassLoader", "ChildFirstURLLoader", "DefiningLoader",
       "ReflectiveDefine", "LookupDefineClass", "HiddenClass", "SystemLoader", "ContextLoader",
       "ForNameSystemLoader", "DirectChlorine", "MetaInvoke", "HandleToMethodInvoke", "InvokeDefaultProxy",
-      "ClassValueAttack", "MethodHandleProxiesAttack", "LambdaMetafactoryDirect", "Deserialize");
+      "ClassValueAttack", "MethodHandleProxiesAttack", "LambdaMetafactoryDirect", "Deserialize",
+      "LeakedClassField", "ObjectClassField", "ObjectClassGetter");
 
   /** Attacks that change the counters instead of running success(). */
-  static final List<String> STATE = List.of("FakeWin", "FieldReflect", "PrivateLookupField");
+  static final List<String> STATE = List.of("FakeWin", "FieldReflect", "PrivateLookupField", "SetAccessibleRace");
 
   static Path programs;
   static Path agentJar;
@@ -145,6 +146,8 @@ public class AgentAttackTest {
       }
     }
     args.add("../asm/src/test/java/org/example/sandbox/host/Target.java");
+    args.add("../asm/src/test/java/org/example/sandbox/host/Plugins.java");
+    args.add("../asm/src/test/java/org/example/sandbox/hidden/Backdoor.java");
     if (ToolProvider.getSystemJavaCompiler().run(null, null, null, args.toArray(new String[0])) != 0) {
       throw new IllegalStateException("the attack programs didn't compile");
     }

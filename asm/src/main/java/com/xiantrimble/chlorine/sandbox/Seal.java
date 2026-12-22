@@ -15,6 +15,7 @@
  */
 package com.xiantrimble.chlorine.sandbox;
 
+import java.io.IOException;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDesc;
 import java.lang.constant.DirectMethodHandleDesc;
@@ -26,6 +27,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodHandles.Lookup;
 import java.lang.invoke.MethodHandles.Lookup.ClassOption;
 import java.lang.invoke.MethodType;
+import java.lang.invoke.VarHandle;
 import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -35,15 +37,21 @@ import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.net.URLStreamHandlerFactory;
 import java.nio.ByteBuffer;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
+import java.nio.file.Path;
 import java.security.CodeSource;
 import java.security.ProtectionDomain;
 import java.security.SecureClassLoader;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
+import java.util.ResourceBundle;
 import java.util.Set;
 
 import com.xiantrimble.chlorine.rewrite.MethodRef;
@@ -71,7 +79,7 @@ public final class Seal {
     boolean isStatic = Modifier.isStatic(method.getModifiers());
     MethodHandle handle = caller.unreflect(method);
     handle = sandbox.seal(handle, MethodRef.of(method), isStatic ? Kind.STATIC : Kind.INSTANCE, caller);
-    Object[] actual = args == null ? new Object[0] : args;
+    Object[] actual = args == null ? new Object[0] : args.clone();
     if (!isStatic) {
       if (target == null) throw new NullPointerException("Cannot invoke " + method + " on null");
       if (!method.getDeclaringClass().isInstance(target)) {
@@ -96,7 +104,7 @@ public final class Seal {
     }
     MethodHandle handle = caller.unreflectConstructor(constructor);
     handle = sandbox.seal(handle, MethodRef.of(constructor), Kind.CONSTRUCTOR, caller);
-    Object[] actual = args == null ? new Object[0] : args;
+    Object[] actual = args == null ? new Object[0] : args.clone();
     checkArguments(constructor.getParameterTypes(), actual);
     return call(handle.asFixedArity(), actual);
   }
@@ -122,7 +130,7 @@ public final class Seal {
     Sandbox sandbox = Sealing.sandbox(caller);
     Class<?> declaring = method.getDeclaringClass();
     sandbox.checkReflective(declaring);
-    Object[] actual = args == null ? new Object[0] : args;
+    Object[] actual = args == null ? new Object[0] : args.clone();
     // invokeDefault is caller-sensitive: bind it to the sandboxed caller, not to this class.
     MethodHandle invoker = caller.findStatic(InvocationHandler.class, "invokeDefault",
         MethodType.methodType(Object.class, Object.class, Method.class, Object[].class));
@@ -170,8 +178,10 @@ public final class Seal {
 
   /** Stands in for {@link AccessibleObject#setAccessible(AccessibleObject[], boolean)}. */
   public static void setAccessible(AccessibleObject[] objects, boolean flag, Lookup caller) {
-    for (AccessibleObject object : objects) checkAccessible(object, flag, caller);
-    AccessibleObject.setAccessible(objects, flag);
+    // Check and pass a copy: another thread could change the caller's array after the check.
+    AccessibleObject[] copy = objects.clone();
+    for (AccessibleObject object : copy) checkAccessible(object, flag, caller);
+    AccessibleObject.setAccessible(copy, flag);
   }
 
   /** Stands in for {@link AccessibleObject#trySetAccessible()}; false for classes outside the sandbox. */
@@ -191,6 +201,98 @@ public final class Seal {
     if (!sandbox.contains(declaring)) {
       throw Sealing.denied("access checks to be suppressed for " + declaring.getName());
     }
+  }
+
+  // ---------------------------------------------------------------- fields
+
+  /** Stands in for {@link Class#getField}: only fields of classes the sandbox may reflect on. */
+  public static Field getField(Class<?> type, String name, Lookup caller) throws NoSuchFieldException {
+    Sandbox sandbox = Sealing.sandbox(caller);
+    sandbox.checkReflective(type);
+    Field field = type.getField(name);
+    sandbox.checkReflective(field.getDeclaringClass());
+    return field;
+  }
+
+  /** Stands in for {@link Class#getFields}: fields declared by classes the sandbox may not reflect on are left out. */
+  public static Field[] getFields(Class<?> type, Lookup caller) {
+    Sandbox sandbox = Sealing.sandbox(caller);
+    sandbox.checkReflective(type);
+    return Arrays.stream(type.getFields())
+        .filter(field -> sandbox.mayReflectOn(field.getDeclaringClass()))
+        .toArray(Field[]::new);
+  }
+
+  /** Stands in for {@link Class#getDeclaredField}. */
+  public static Field getDeclaredField(Class<?> type, String name, Lookup caller) throws NoSuchFieldException {
+    Sealing.sandbox(caller).checkReflective(type);
+    return type.getDeclaredField(name);
+  }
+
+  /** Stands in for {@link Class#getDeclaredFields}. */
+  public static Field[] getDeclaredFields(Class<?> type, Lookup caller) {
+    Sealing.sandbox(caller).checkReflective(type);
+    return type.getDeclaredFields();
+  }
+
+  /** Stands in for {@link Lookup#findGetter}. */
+  public static MethodHandle findGetter(Lookup lookup, Class<?> refc, String name, Class<?> type, Lookup caller)
+      throws NoSuchFieldException, IllegalAccessException {
+    Sealing.sandbox(caller).checkReflective(refc);
+    return lookup.findGetter(refc, name, type);
+  }
+
+  /** Stands in for {@link Lookup#findSetter}. */
+  public static MethodHandle findSetter(Lookup lookup, Class<?> refc, String name, Class<?> type, Lookup caller)
+      throws NoSuchFieldException, IllegalAccessException {
+    Sealing.sandbox(caller).checkReflective(refc);
+    return lookup.findSetter(refc, name, type);
+  }
+
+  /** Stands in for {@link Lookup#findStaticGetter}. */
+  public static MethodHandle findStaticGetter(Lookup lookup, Class<?> refc, String name, Class<?> type, Lookup caller)
+      throws NoSuchFieldException, IllegalAccessException {
+    Sealing.sandbox(caller).checkReflective(refc);
+    return lookup.findStaticGetter(refc, name, type);
+  }
+
+  /** Stands in for {@link Lookup#findStaticSetter}. */
+  public static MethodHandle findStaticSetter(Lookup lookup, Class<?> refc, String name, Class<?> type, Lookup caller)
+      throws NoSuchFieldException, IllegalAccessException {
+    Sealing.sandbox(caller).checkReflective(refc);
+    return lookup.findStaticSetter(refc, name, type);
+  }
+
+  /** Stands in for {@link Lookup#findVarHandle}. */
+  public static VarHandle findVarHandle(Lookup lookup, Class<?> recv, String name, Class<?> type, Lookup caller)
+      throws NoSuchFieldException, IllegalAccessException {
+    Sealing.sandbox(caller).checkReflective(recv);
+    return lookup.findVarHandle(recv, name, type);
+  }
+
+  /** Stands in for {@link Lookup#findStaticVarHandle}. */
+  public static VarHandle findStaticVarHandle(Lookup lookup, Class<?> decl, String name, Class<?> type, Lookup caller)
+      throws NoSuchFieldException, IllegalAccessException {
+    Sealing.sandbox(caller).checkReflective(decl);
+    return lookup.findStaticVarHandle(decl, name, type);
+  }
+
+  /** Stands in for {@link Lookup#unreflectGetter}. */
+  public static MethodHandle unreflectGetter(Lookup lookup, Field field, Lookup caller) throws IllegalAccessException {
+    Sealing.sandbox(caller).checkReflective(field.getDeclaringClass());
+    return lookup.unreflectGetter(field);
+  }
+
+  /** Stands in for {@link Lookup#unreflectSetter}. */
+  public static MethodHandle unreflectSetter(Lookup lookup, Field field, Lookup caller) throws IllegalAccessException {
+    Sealing.sandbox(caller).checkReflective(field.getDeclaringClass());
+    return lookup.unreflectSetter(field);
+  }
+
+  /** Stands in for {@link Lookup#unreflectVarHandle}. */
+  public static VarHandle unreflectVarHandle(Lookup lookup, Field field, Lookup caller) throws IllegalAccessException {
+    Sealing.sandbox(caller).checkReflective(field.getDeclaringClass());
+    return lookup.unreflectVarHandle(field);
   }
 
   // ---------------------------------------------------------------- method handles
@@ -410,6 +512,42 @@ public final class Seal {
   public static Class<?> forName(String name, boolean initialize, ClassLoader loader, Lookup caller)
       throws ClassNotFoundException {
     return Class.forName(name, initialize, Sealing.sandbox(caller).parentFor(loader));
+  }
+
+  // The JDK methods below find classes by name through a loader they are given. Loaders outside
+  // the sandbox are replaced by its own, so they can't hand sandboxed code classes it can't see.
+
+  /** Stands in for {@link MethodType#fromMethodDescriptorString}. */
+  public static MethodType fromMethodDescriptorString(String descriptor, ClassLoader loader, Lookup caller) {
+    return MethodType.fromMethodDescriptorString(descriptor, Sealing.sandbox(caller).parentFor(loader));
+  }
+
+  /** Stands in for {@link ResourceBundle#getBundle(String, Locale, ClassLoader)}. */
+  public static ResourceBundle getBundle(String baseName, Locale locale, ClassLoader loader, Lookup caller) {
+    return ResourceBundle.getBundle(baseName, locale, Sealing.sandbox(caller).parentFor(loader));
+  }
+
+  /** Stands in for {@link ResourceBundle#getBundle(String, Locale, ClassLoader, ResourceBundle.Control)}. */
+  public static ResourceBundle getBundle(String baseName, Locale locale, ClassLoader loader,
+      ResourceBundle.Control control, Lookup caller) {
+    return ResourceBundle.getBundle(baseName, locale, Sealing.sandbox(caller).parentFor(loader), control);
+  }
+
+  /** Stands in for {@link FileSystems#newFileSystem(URI, Map, ClassLoader)}. */
+  public static FileSystem newFileSystem(URI uri, Map<String, ?> env, ClassLoader loader, Lookup caller)
+      throws IOException {
+    return FileSystems.newFileSystem(uri, env, Sealing.sandbox(caller).parentFor(loader));
+  }
+
+  /** Stands in for {@link FileSystems#newFileSystem(Path, ClassLoader)}. */
+  public static FileSystem newFileSystem(Path path, ClassLoader loader, Lookup caller) throws IOException {
+    return FileSystems.newFileSystem(path, Sealing.sandbox(caller).parentFor(loader));
+  }
+
+  /** Stands in for {@link FileSystems#newFileSystem(Path, Map, ClassLoader)}. */
+  public static FileSystem newFileSystem(Path path, Map<String, ?> env, ClassLoader loader, Lookup caller)
+      throws IOException {
+    return FileSystems.newFileSystem(path, env, Sealing.sandbox(caller).parentFor(loader));
   }
 
   /** Stands in for {@code ClassLoader.defineClass(byte[], int, int)}. */

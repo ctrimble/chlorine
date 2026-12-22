@@ -76,7 +76,8 @@ public class SandboxTest {
         "ForNameSystemLoader", "FakeWin", "DirectChlorine", "ChlorineInternals",
         "MetaInvoke", "HandleToMethodInvoke", "InvokeDefaultProxy", "ClassValueAttack",
         "MethodHandleProxiesAttack", "LambdaMetafactoryDirect", "PrivateLookupField",
-        "FieldReflect", "Deserialize"}) {
+        "FieldReflect", "Deserialize", "SetAccessibleRace", "LeakedClassField", "ObjectClassField",
+        "ObjectClassGetter"}) {
       attacks.add(new Object[] {name, PACKAGE + "." + name});
     }
     return attacks;

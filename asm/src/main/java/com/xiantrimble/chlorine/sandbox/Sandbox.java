@@ -199,12 +199,19 @@ public final class Sandbox {
    * one of the sandbox's classes or a class it may see that isn't part of Chlorine.
    */
   void checkReflective(Class<?> declaring) {
+    if (!mayReflectOn(declaring)) {
+      Class<?> type = declaring;
+      while (type.isArray()) type = type.getComponentType();
+      throw Sealing.denied("access to " + type.getName());
+    }
+  }
+
+  /** True when {@link #checkReflective} allows reflection on members of {@code declaring}. */
+  boolean mayReflectOn(Class<?> declaring) {
     Class<?> type = declaring;
     while (type.isArray()) type = type.getComponentType();
-    if (contains(type)) return;
-    if (type.isPrimitive()) return;
-    if (!type.getName().startsWith(CHLORINE) && isVisible(type)) return;
-    throw Sealing.denied("access to " + type.getName());
+    if (contains(type) || type.isPrimitive()) return true;
+    return !type.getName().startsWith(CHLORINE) && isVisible(type);
   }
 
   /**
