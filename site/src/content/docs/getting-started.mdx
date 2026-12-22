@@ -1,0 +1,126 @@
+---
+title: Getting started
+description: Build Chlorine, then rewrite a call to System.currentTimeMillis() in code you load through the sandbox.
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+Chlorine needs **Java 25 or later**. It is built and tested on Java 25, the current LTS, and on
+Java 27, the newest release.
+
+## Build it
+
+Nothing is published to Maven Central yet, so build it and install it into your local Maven
+repository.
+
+<Steps>
+
+1. Clone the repository.
+
+   ```sh
+   git clone https://github.com/ctrimble/chlorine.git
+   cd chlorine
+   ```
+
+2. Build and install it with JDK 25 or later.
+
+   ```sh
+   mvn install
+   ```
+
+</Steps>
+
+Then depend on the version you want. The class loader version is `chlorine-asm`, and the agent is
+`chlorine-agent`, which needs nothing outside the JDK.
+
+<Tabs syncKey="build">
+  <TabItem label="Maven">
+    ```xml
+    <dependency>
+      <groupId>com.xiantrimble.chlorine</groupId>
+      <artifactId>chlorine-asm</artifactId>
+      <version>0.0.1-SNAPSHOT</version>
+    </dependency>
+    ```
+  </TabItem>
+  <TabItem label="Gradle">
+    ```kotlin
+    repositories {
+      mavenLocal()
+    }
+
+    dependencies {
+      implementation("com.xiantrimble.chlorine:chlorine-asm:0.0.1-SNAPSHOT")
+    }
+    ```
+  </TabItem>
+</Tabs>
+
+## Rewrite your first call
+
+Here is a program that prints the time:
+
+```java
+package com.example.app;
+
+public class Main {
+  public static void main(String[] args) {
+    System.out.println("The time is " + System.currentTimeMillis());
+  }
+}
+```
+
+Put it in `app.jar`, and keep it off your own class path: the sandbox only rewrites classes it
+loads itself.
+
+The replacement is an ordinary static method with the same parameters and return type:
+
+```java
+package com.example.clock;
+
+public final class FixedClock {
+  private FixedClock() {}
+
+  public static long millis() {
+    return 42L;
+  }
+}
+```
+
+Now write a rule that sends `System.currentTimeMillis()` to `FixedClock.millis()`, and load the
+program through a sandbox that applies it:
+
+```java
+import com.example.clock.FixedClock;
+import com.xiantrimble.chlorine.rewrite.MethodRef;
+import com.xiantrimble.chlorine.rewrite.RuleSet;
+import com.xiantrimble.chlorine.sandbox.Sandbox;
+import java.nio.file.Path;
+
+RuleSet rules = RuleSet.builder()
+    .redirectStatic(
+        MethodRef.of(System.class, "currentTimeMillis", "()J"),
+        MethodRef.of(FixedClock.class, "millis", "()J"))
+    .build();
+
+Sandbox sandbox = Sandbox.builder()
+    .classpath(Path.of("app.jar"))
+    .rules(rules)
+    .share("com.example.clock")
+    .build();
+
+Class<?> main = sandbox.loadClass("com.example.app.Main");
+main.getMethod("main", String[].class).invoke(null, (Object) new String[0]);
+```
+
+It prints `The time is 42`. Run `app.jar` on its own and it prints the real time.
+
+`share("com.example.clock")` lets the sandboxed code call `FixedClock`. Sandboxed code only sees
+`java.base` and the packages you share, so a replacement has to be in a shared package.
+
+## Where to next
+
+- [Rules](/chlorine/guides/rules/) covers everything a rule set can do.
+- [Sandbox](/chlorine/guides/sandbox/) explains what the sandbox seals and what it doesn’t.
+- [The agent](/chlorine/guides/agent/) applies rules to the whole JVM instead.
+- [Sandbox or agent](/chlorine/choosing/) compares the two.

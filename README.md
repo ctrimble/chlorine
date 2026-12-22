@@ -11,6 +11,9 @@ code runs. It comes two ways:
 - **A Java agent.** Start the JVM with it and the rules apply to every class
   the JVM loads, from any class loader.
 
+The documentation, with guides to both and the Javadoc, is at
+<https://ctrimble.github.io/chlorine/>.
+
 Chlorine needs Java 25 or later. The build is tested on Java 25, the current
 LTS, and Java 27, the newest release. The class loader version uses
 [ASM](https://asm.ow2.io) 9; the agent uses only the JDK's own class-file API
@@ -270,6 +273,9 @@ mvn install
 ```
 
 The agent's jar is `agent/target/chlorine-agent-0.0.1-SNAPSHOT.jar`.
+
+The project site is in [site/](site/README.md), and `mvn javadoc:aggregate`
+writes the Javadoc to `target/reports/apidocs`.
 
 License
 -------
