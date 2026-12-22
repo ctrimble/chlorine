@@ -1,0 +1,78 @@
+---
+title: Chlorine
+description: Rewrite Java method calls as classes load, with find-and-replace rules for bytecode, a sandbox class loader that loaded code can’t escape, and a Java agent.
+template: splash
+head:
+  - tag: meta
+    attrs:
+      property: og:type
+      content: website
+hero:
+  tagline: Find-and-replace for Java method calls, applied as the JVM loads each class. Load code through the sandbox and it can’t get around your rules, whatever it tries.
+  actions:
+    - text: Get started
+      link: /chlorine/getting-started/
+      icon: right-arrow
+    - text: How it works
+      link: /chlorine/how-it-works/
+      icon: open-book
+      variant: minimal
+    - text: View on GitHub
+      link: https://github.com/ctrimble/chlorine
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+```java
+RuleSet rules = RuleSet.builder()
+    // System.currentTimeMillis() becomes FixedClock.millis()
+    .redirectStatic(
+        MethodRef.of(System.class, "currentTimeMillis", "()J"),
+        MethodRef.of(FixedClock.class, "millis", "()J"))
+    // Calling System.exit(int) throws a SecurityException instead
+    .denyStatic(MethodRef.of(System.class, "exit", "(I)V"))
+    .build();
+
+Sandbox sandbox = Sandbox.builder()
+    .classpath(Path.of("untrusted.jar"))
+    .rules(rules)
+    .share("com.example.clock")
+    .build();
+
+sandbox.loadClass("com.example.untrusted.Main");
+```
+
+<div class="stat-row">
+  <div><strong>2</strong><span>ways to apply rules: a sandbox class loader, or a Java agent for the whole JVM</span></div>
+  <div><strong>35</strong><span>escape attempts in the test suite, each of which wins without the sandbox and loses inside it</span></div>
+  <div><strong>0</strong><span>dependencies outside the JDK for the agent; the class loader uses ASM</span></div>
+  <div><strong>25</strong><span>is the Java version it needs, the current LTS</span></div>
+</div>
+
+<CardGrid>
+  <Card title="Rules for method calls" icon="pencil">
+    Redirect static methods, instance methods and constructors to static methods of your own, or
+    deny them. Each rule names a method by its owner, name and JVM descriptor.
+  </Card>
+  <Card title="A sandbox you can’t climb out of" icon="lock-closed">
+    Code in the sandbox that builds its own class loaders, defines classes from bytes, makes hidden
+    classes or uses reflection and method handles still meets the rules.
+  </Card>
+  <Card title="An agent for the whole JVM" icon="rocket">
+    Start the JVM with `-javaagent` and the rules apply to every class from every loader. It is
+    built on the JDK’s own class-file API, with no ASM.
+  </Card>
+  <Card title="A challenge" icon="puzzle">
+    Make `Challenge.success()` run inside a sandbox that rewrites it to `failure()`. One JBang
+    command runs your attempt.
+  </Card>
+</CardGrid>
+
+<CardGrid>
+  <LinkCard title="Getting started" description="Build it and rewrite your first call." href="/chlorine/getting-started/" />
+  <LinkCard title="Sandbox or agent" description="Which version fits what you’re doing." href="/chlorine/choosing/" />
+  <LinkCard title="The challenge" description="Try to get past the sandbox." href="/chlorine/challenge/" />
+  <LinkCard title="Javadoc" description="The full API reference." href="/chlorine/apidocs/" />
+</CardGrid>

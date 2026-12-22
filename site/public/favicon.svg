@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Chlorine">
+  <rect x="1.5" y="1.5" width="29" height="29" rx="4" fill="#1d2a12" stroke="#a6d94e" stroke-width="2"/>
+  <text x="5" y="10" font-family="Inter, system-ui, sans-serif" font-size="7" font-weight="600" fill="#a6d94e">17</text>
+  <text x="16" y="25" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="800" fill="#eef7dd">Cl</text>
+</svg>
