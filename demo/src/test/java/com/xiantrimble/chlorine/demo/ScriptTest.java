@@ -43,7 +43,8 @@ public class ScriptTest {
     Path root = Paths.get("..");
     for (String module : new String[] {"core", "asm", "demo"}) {
       try (Stream<Path> files = Files.walk(root.resolve(module).resolve("src/main/java"))) {
-        files.filter(p -> p.toString().endsWith(".java"))
+        // package-info.java only documents a package, so the script doesn't need it.
+        files.filter(p -> p.toString().endsWith(".java") && !p.endsWith("package-info.java"))
             .forEach(p -> actual.add(root.relativize(p).toString().replace('\\', '/')));
       }
     }
