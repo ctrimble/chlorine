@@ -17,8 +17,8 @@ reach and what they protect.
 | --- | --- | --- |
 | Applies to | Code you load through it | Every class the JVM loads |
 | Started by | Your program, at run time | `-javaagent`, or attaching to a running JVM |
-| Reflection and method handles | Sealed: they land on the replacement | The redirected method’s own body is replaced, so they land there too |
-| New class loaders and hidden classes | Rewritten through the sandbox | Every loader is rewritten; hidden classes still reach the replaced body |
+| Reflection and method handles | Sealed: they land on the replacement | Sent through the agent’s gate: they land on the replacement, JDK methods included |
+| New class loaders and hidden classes | Rewritten through the sandbox | Every loader is rewritten, and hidden classes are rewritten before they are defined |
 | Limits what code can see | Yes: only shared packages and `java.base` | No |
 | Rule features | Redirect, deny, rebase, forbid, raw ASM | Redirect |
 
