@@ -26,6 +26,8 @@ import java.io.UncheckedIOException;
 import java.lang.classfile.ClassFile;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
+import java.lang.constant.DirectMethodHandleDesc;
+import java.lang.constant.MethodHandleDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.AccessFlag;
 import java.lang.reflect.InvocationTargetException;
@@ -80,7 +82,15 @@ public class ClassRedirectorTest {
   @Test
   public void classesNoRuleMentionsAreLeftAlone() {
     assertNull(new ClassRedirector(RULES).rewrite(getClass().getClassLoader(), classFile(SUBJECT + "Sub")));
-    assertNull(new ClassRedirector(RULES).rewrite(getClass().getClassLoader(), classFile(ClassRedirectorTest.class.getName())));
+    assertNull(new ClassRedirector(RULES, false).rewrite(getClass().getClassLoader(), classFile(ClassRedirectorTest.class.getName())));
+  }
+
+  @Test
+  public void reflectionIsSentToTheGate() {
+    // This test class calls Method.invoke and setAccessible, so the gates rewrite it.
+    byte[] rewritten = new ClassRedirector(RULES).rewrite(getClass().getClassLoader(), classFile(ClassRedirectorTest.class.getName()));
+    String text = new String(rewritten, java.nio.charset.StandardCharsets.ISO_8859_1);
+    assertTrue(text.contains(Gates.GATE));
   }
 
   @Test
@@ -105,6 +115,45 @@ public class ClassRedirectorTest {
       fail("the original code ran");
     } catch (InvocationTargetException e) {
       assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof LinkageError);
+    }
+  }
+
+  @Test
+  public void aHandleToAnotherClasssResolveMethodThrowsInstead() throws Throwable {
+    // A subclass of DynamicConstantDesc could inherit the JDK's resolve method, and a handle can't
+    // go through the gate the way a call does.
+    MethodHandleDesc handle = MethodHandleDesc.ofMethod(DirectMethodHandleDesc.Kind.VIRTUAL,
+        ClassDesc.of(SUBJECT + "SomeConstant"), "resolveConstantDesc",
+        MethodTypeDesc.of(ConstantDescs.CD_Object, ClassDesc.of("java.lang.invoke.MethodHandles$Lookup")));
+    byte[] odd = ClassFile.of().build(ClassDesc.of(SUBJECT + "HandleHolder"), cls -> cls
+        .withFlags(AccessFlag.PUBLIC)
+        .withMethodBody("make", MethodTypeDesc.of(ConstantDescs.CD_Object),
+            ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, code -> code.ldc(handle).areturn()));
+    byte[] rewritten = new ClassRedirector(RULES).rewrite(getClass().getClassLoader(), odd);
+    Class<?> type = new ChildFirst(Set.of()) {
+      {
+        defineClass(SUBJECT + "HandleHolder", rewritten, 0, rewritten.length);
+      }
+    }.loadClass(SUBJECT + "HandleHolder");
+    try {
+      type.getMethod("make").invoke(null);
+      fail("the handle was made");
+    } catch (InvocationTargetException e) {
+      assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof LinkageError);
+    }
+  }
+
+  @Test
+  public void rulesCantRedirectWhatTheGateHandles() {
+    AgentRules rules = AgentRules.builder()
+        .redirectInstance(Member.of("java.lang.reflect.Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;"),
+            Member.of(Replacements.class, "invoke", "(Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;"))
+        .build();
+    try {
+      AgentInstaller.check(rules);
+      fail("accepted a rule on Method.invoke");
+    } catch (IllegalArgumentException expected) {
+      assertTrue(expected.getMessage(), expected.getMessage().contains("java.lang.reflect.Method.invoke"));
     }
   }
 

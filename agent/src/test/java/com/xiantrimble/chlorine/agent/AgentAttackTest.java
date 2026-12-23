@@ -31,6 +31,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
@@ -65,6 +66,17 @@ public class AgentAttackTest {
 
   /** Attacks that change the counters instead of running success(). */
   static final List<String> STATE = List.of("FakeWin", "FieldReflect", "PrivateLookupField", "SetAccessibleRace");
+
+  /** Ways to call URL.getHost, String.toUpperCase and Thread.getName, whose classes the agent can't change. */
+  static final List<String> JDK_CALLS = List.of("Direct", "MethodReference", "Reflection", "ReflectionOfReflection",
+      "FindVirtual", "Unreflect", "Bind", "HandleOfFindVirtual", "ReflectedLookup", "HandleProxy", "MethodHandleDesc",
+      "ConstantDesc", "DynamicConstant", "DynamicConstantSubclass", "DynamicConstantSuperCall", "HiddenClass",
+      "NoParentLoader", "UpperDirect", "UpperReflection", "UpperNoParentLoader", "InheritedDirect",
+      "InheritedMethodReference", "InheritedFindVirtual", "InheritedReflection");
+
+  /** Ways to open the agent's own classes. */
+  static final List<String> AGENT_INTERNALS = List.of("GateField", "GateFieldTry", "GateFieldReflected",
+      "GateFieldHandle", "GateFieldArray", "GatePrivateLookup");
 
   static Path programs;
   static Path agentJar;
@@ -104,6 +116,42 @@ public class AgentAttackTest {
     Map<String, String> results = java(List.of("-Djdk.attach.allowAttachSelf=true", "-XX:+EnableDynamicAgentLoading"),
         "org.example.agent.LateAttach", List.of(agentJar.toAbsolutePath().toString()), 1);
     assertEquals("successes=1 failures=1", results.get("LateAttach"));
+  }
+
+  @Test
+  public void everyJdkRouteReachesTheRealMethodWithoutTheAgent() throws Exception {
+    Map<String, String> results = runJdk(false, JDK_CALLS);
+    for (String attack : JDK_CALLS) {
+      String result = results.get(attack);
+      assertTrue(attack + ": " + result, Set.of("real.example", "ABC", "real-thread").contains(result));
+    }
+  }
+
+  @Test
+  public void everyJdkRouteReachesTheReplacementWithTheAgent() throws Exception {
+    Map<String, String> results = runJdk(true, JDK_CALLS);
+    for (String attack : JDK_CALLS) {
+      String result = results.get(attack);
+      assertTrue(attack + ": " + result, Set.of("rewritten.example", "REWRITTEN", "rewritten-thread").contains(result));
+    }
+  }
+
+  @Test
+  public void theAgentsOwnClassesStayClosed() throws Exception {
+    Map<String, String> without = runJdk(false, AGENT_INTERNALS);
+    Map<String, String> with = runJdk(true, AGENT_INTERNALS);
+    for (String attack : AGENT_INTERNALS) {
+      assertEquals(attack, "open", without.get(attack));
+      assertEquals(attack, "closed", with.get(attack));
+    }
+  }
+
+  private static Map<String, String> runJdk(boolean withAgent, List<String> attacks) throws Exception {
+    List<String> options = withAgent ? List.of("-javaagent:" + agentJar + "=org.example.agent.jdk.JdkRules") : List.of();
+    List<String> args = new ArrayList<>();
+    args.add(programs.toAbsolutePath().toString());
+    args.addAll(attacks);
+    return java(options, "org.example.agent.jdk.JdkAttackRunner", args, attacks.size());
   }
 
   private static Map<String, String> run(boolean withAgent, List<String> attacks) throws Exception {
