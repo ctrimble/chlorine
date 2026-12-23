@@ -77,7 +77,9 @@ public class SandboxTest {
         "MetaInvoke", "HandleToMethodInvoke", "InvokeDefaultProxy", "ClassValueAttack",
         "MethodHandleProxiesAttack", "LambdaMetafactoryDirect", "PrivateLookupField",
         "FieldReflect", "Deserialize", "SetAccessibleRace", "LeakedClassField", "ObjectClassField",
-        "ObjectClassGetter"}) {
+        "ObjectClassGetter", "ReflectedGetMethod", "ReflectedGetDeclaredMethod", "AllReflective",
+        "HandleOfGetMethod", "FindStaticThroughInvokeHandle", "ReflectedInvokeHandle", "ReflectedLookupFactory",
+        "NestedInvoke"}) {
       attacks.add(new Object[] {name, PACKAGE + "." + name});
     }
     return attacks;

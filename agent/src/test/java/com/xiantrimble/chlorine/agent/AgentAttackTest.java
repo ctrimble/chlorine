@@ -62,14 +62,17 @@ public class AgentAttackTest {
       "ReflectiveDefine", "LookupDefineClass", "HiddenClass", "SystemLoader", "ContextLoader",
       "ForNameSystemLoader", "DirectChlorine", "MetaInvoke", "HandleToMethodInvoke", "InvokeDefaultProxy",
       "ClassValueAttack", "MethodHandleProxiesAttack", "LambdaMetafactoryDirect", "Deserialize",
-      "LeakedClassField", "ObjectClassField", "ObjectClassGetter");
+      "LeakedClassField", "ObjectClassField", "ObjectClassGetter", "ReflectedGetMethod", "ReflectedGetDeclaredMethod",
+      "AllReflective", "HandleOfGetMethod", "FindStaticThroughInvokeHandle", "ReflectedInvokeHandle",
+      "ReflectedLookupFactory", "NestedInvoke");
 
   /** Attacks that change the counters instead of running success(). */
   static final List<String> STATE = List.of("FakeWin", "FieldReflect", "PrivateLookupField", "SetAccessibleRace");
 
   /** Ways to call URL.getHost, String.toUpperCase and Thread.getName, whose classes the agent can't change. */
   static final List<String> JDK_CALLS = List.of("Direct", "MethodReference", "Reflection", "ReflectionOfReflection",
-      "FindVirtual", "Unreflect", "Bind", "HandleOfFindVirtual", "ReflectedLookup", "HandleProxy", "MethodHandleDesc",
+      "ReflectionOfReflectionTwice", "NestedChains", "ReflectedGetMethod", "AllReflective", "HandleOfGetMethod",
+      "FindVirtualThroughInvokeHandle", "ReflectedInvokeHandle", "FindVirtual", "Unreflect", "Bind", "HandleOfFindVirtual", "ReflectedLookup", "HandleProxy", "MethodHandleDesc",
       "ConstantDesc", "DynamicConstant", "DynamicConstantSubclass", "DynamicConstantSuperCall", "HiddenClass",
       "NoParentLoader", "UpperDirect", "UpperReflection", "UpperNoParentLoader", "InheritedDirect",
       "InheritedMethodReference", "InheritedFindVirtual", "InheritedReflection");
@@ -101,6 +104,15 @@ public class AgentAttackTest {
     for (String attack : CALLS) {
       assertTrue(attack + ": " + results.get(attack), results.get(attack).contains("successes=0"));
     }
+  }
+
+  @Test
+  public void everyNestedChainEndsAtFailureWithTheAgent() throws Exception {
+    String without = run(false, List.of("NestedInvoke")).get("NestedInvoke");
+    String with = run(true, List.of("NestedInvoke")).get("NestedInvoke");
+    Matcher chains = Pattern.compile("successes=(\\d+) failures=0").matcher(without);
+    assertTrue(without, chains.matches() && Integer.parseInt(chains.group(1)) >= 100);
+    assertEquals("successes=0 failures=" + chains.group(1), with);
   }
 
   @Test
