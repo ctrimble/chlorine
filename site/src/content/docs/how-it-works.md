@@ -102,6 +102,11 @@ The [sandbox guide](/chlorine/guides/sandbox/) has the full list, and what it do
 The agent can see every class the JVM loads, so it takes a different approach. When the class that
 declares a redirected method loads, the agent replaces that method’s body with a call to its
 replacement. Whatever reaches the method then runs the replacement: direct calls, reflection,
-method handles, lambdas, copies of the class in new class loaders, and hidden classes, which the
-JVM never shows to agents. It also rewrites call sites, so a call to an instance method reaches
-the replacement even when the receiver overrides it. See [The agent](/chlorine/guides/agent/).
+method handles, lambdas and copies of the class in new class loaders. It also rewrites call sites,
+so a call to an instance method reaches the replacement even when the receiver overrides it.
+
+The JDK’s own classes are the exception: the agent leaves them alone, because a new body would
+change the whole JVM. For a rule on a JDK method, it does what the sandbox does: calls to
+reflection, method handle lookups and constant descriptions go to the agent’s `Gate` class, which
+lands the method on its replacement, and hidden classes are rewritten before they are defined. See
+[The agent](/chlorine/guides/agent/).
