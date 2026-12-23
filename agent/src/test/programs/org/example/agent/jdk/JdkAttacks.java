@@ -37,6 +37,8 @@ import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.util.function.Function;
 
+import org.example.sandbox.attacks.ReflectionChains;
+
 /**
  * Ways to call URL.getHost and String.toUpperCase. Each returns what the call returned: the
  * real answer without the agent, the replacement's with it. The last few try to open the
@@ -67,6 +69,52 @@ public class JdkAttacks {
       case "ReflectionOfReflection":
         return Method.class.getMethod("invoke", Object.class, Object[].class)
             .invoke(URL.class.getMethod("getHost"), ADDRESS, new Object[0]);
+      case "ReflectionOfReflectionTwice": {
+        Method invoke = Method.class.getMethod("invoke", Object.class, Object[].class);
+        return invoke.invoke(invoke, URL.class.getMethod("getHost"), new Object[] {ADDRESS, new Object[0]});
+      }
+      case "NestedChains": {
+        // every chain from 1 to 24 levels deep must give the same answer
+        Method getHost = URL.class.getMethod("getHost");
+        Object first = null;
+        for (String pattern : ReflectionChains.patterns()) {
+          Object result = ReflectionChains.call(getHost, ADDRESS, new Object[0], pattern);
+          if (first == null) first = result;
+          if (!first.equals(result)) return pattern + " gave " + result + " but the first chain gave " + first;
+        }
+        return first;
+      }
+      case "ReflectedGetMethod": {
+        Method getMethod = Class.class.getMethod("getMethod", String.class, Class[].class);
+        return ((Method) getMethod.invoke(URL.class, "getHost", new Class<?>[0])).invoke(ADDRESS);
+      }
+      case "AllReflective": {
+        Method getMethod = Class.class.getMethod("getMethod", String.class, Class[].class);
+        for (int i = 0; i < 4; i++) {
+          getMethod = (Method) getMethod.invoke(Class.class, "getMethod", new Class<?>[] {String.class, Class[].class});
+        }
+        Method invoke = (Method) getMethod.invoke(Method.class, "invoke", new Class<?>[] {Object.class, Object[].class});
+        Method getHost = (Method) getMethod.invoke(URL.class, "getHost", new Class<?>[0]);
+        return invoke.invoke(invoke, invoke, new Object[] {getHost, new Object[] {ADDRESS, new Object[0]}});
+      }
+      case "HandleOfGetMethod": {
+        Method getHost = (Method) lookup.findVirtual(Class.class, "getMethod",
+            MethodType.methodType(Method.class, String.class, Class[].class)).asFixedArity()
+            .invoke(URL.class, "getHost", new Class<?>[0]);
+        return lookup.findVirtual(Method.class, "invoke", MethodType.methodType(Object.class, Object.class, Object[].class))
+            .asFixedArity().invoke(getHost, (Object) ADDRESS, new Object[0]);
+      }
+      case "FindVirtualThroughInvokeHandle": {
+        MethodHandle invoke = lookup.findVirtual(Method.class, "invoke",
+            MethodType.methodType(Object.class, Object.class, Object[].class)).asFixedArity();
+        Method findVirtual = Lookup.class.getMethod("findVirtual", Class.class, String.class, MethodType.class);
+        return ((MethodHandle) invoke.invoke(findVirtual, lookup, new Object[] {URL.class, "getHost", HOST})).invoke(ADDRESS);
+      }
+      case "ReflectedInvokeHandle": {
+        MethodHandle invoke = lookup.unreflect(Method.class.getMethod("invoke", Object.class, Object[].class)).asFixedArity();
+        return MethodHandle.class.getMethod("invokeWithArguments", Object[].class)
+            .invoke(invoke, (Object) new Object[] {URL.class.getMethod("getHost"), ADDRESS, new Object[0]});
+      }
       case "FindVirtual": return (String) lookup.findVirtual(URL.class, "getHost", HOST).invokeExact(ADDRESS);
       case "Unreflect": return lookup.unreflect(URL.class.getMethod("getHost")).invoke(ADDRESS);
       case "Bind": return lookup.bind(ADDRESS, "getHost", HOST).invoke();
