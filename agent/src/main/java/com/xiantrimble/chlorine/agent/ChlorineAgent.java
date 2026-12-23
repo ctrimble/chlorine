@@ -15,11 +15,19 @@
  */
 package com.xiantrimble.chlorine.agent;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.lang.instrument.Instrumentation;
-import java.lang.instrument.UnmodifiableClassException;
-import java.util.ArrayList;
+import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.CodeSource;
 import java.util.List;
-import java.util.function.Supplier;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.jar.JarOutputStream;
+import java.util.stream.Stream;
 
 /**
  * A Java agent that applies call rules to every class the JVM loads. Start it with
@@ -30,70 +38,57 @@ import java.util.function.Supplier;
  *
  * where {@code com.example.MyRules} is a public class on the class path with a public no-argument
  * constructor that implements {@code Supplier<AgentRules>}. A program that has an
- * {@link Instrumentation} can call {@link #install} instead.
+ * {@link Instrumentation} can call {@link AgentInstaller#install(Instrumentation, AgentRules)}
+ * instead.
  *
- * <p>The agent keeps nothing that the running program could reach: the rules are immutable and
- * the {@link Instrumentation} is never stored.
+ * <p>Started with {@code -javaagent} or attached, the agent first adds its own jar to the boot
+ * class path, so every class loader can reach {@link Gate}, which rewritten code calls. This class
+ * names no other part of the agent in its methods' signatures and touches none until then, so the
+ * rest loads from the boot class path.
+ *
+ * <p>The agent keeps nothing that the running program could change: the rules are immutable, the
+ * {@link Instrumentation} is never stored, and reflection on the agent's own classes is refused.
  */
 public final class ChlorineAgent {
   private ChlorineAgent() {}
 
   public static void premain(String args, Instrumentation instrumentation) {
-    install(instrumentation, rulesFrom(args));
+    moveToBootClassPath(instrumentation);
+    AgentInstaller.start(args, instrumentation);
   }
 
   public static void agentmain(String args, Instrumentation instrumentation) {
-    install(instrumentation, rulesFrom(args));
+    moveToBootClassPath(instrumentation);
+    AgentInstaller.start(args, instrumentation);
   }
 
-  /**
-   * Applies {@code rules} to every class loaded from now on, and to the classes already loaded
-   * that the JVM lets it change.
-   */
-  public static void install(Instrumentation instrumentation, AgentRules rules) {
-    if (!instrumentation.isRetransformClassesSupported()) {
-      throw new IllegalStateException("chlorine-agent needs Can-Retransform-Classes: true in the agent's manifest");
-    }
-    RedirectTransformer transformer = new RedirectTransformer(rules);
-    // Load the class-file API now, so its first use isn't inside a class being loaded.
-    transformer.redirector().rewrite(ChlorineAgent.class.getClassLoader(), probe());
-    instrumentation.addTransformer(transformer, true);
-    List<Class<?>> loaded = new ArrayList<>();
-    for (Class<?> type : instrumentation.getAllLoadedClasses()) {
-      if (type.isArray() || type.isPrimitive() || type.isHidden()) continue;
-      if (!RedirectTransformer.applies(type.getClassLoader(), type.getName().replace('.', '/'))) continue;
-      if (instrumentation.isModifiableClass(type)) loaded.add(type);
-    }
-    if (loaded.isEmpty()) return;
+  /** Adds the jar this class came from to the boot class path, or a copy when it came from a directory. */
+  private static void moveToBootClassPath(Instrumentation instrumentation) {
+    CodeSource source = ChlorineAgent.class.getProtectionDomain().getCodeSource();
+    if (source == null) return;
     try {
-      instrumentation.retransformClasses(loaded.toArray(new Class<?>[0]));
-    } catch (UnmodifiableClassException e) {
-      throw new IllegalStateException("chlorine-agent could not rewrite a class that is already loaded", e);
+      Path path = Path.of(source.getLocation().toURI());
+      instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(Files.isDirectory(path)
+          ? jarOf(path).toFile() : path.toFile()));
+    } catch (IOException e) {
+      throw new UncheckedIOException("chlorine-agent could not add itself to the boot class path", e);
+    } catch (URISyntaxException e) {
+      throw new IllegalStateException("chlorine-agent could not find its own jar", e);
     }
   }
 
-  static AgentRules rulesFrom(String args) {
-    if (args == null || args.isBlank()) {
-      throw new IllegalArgumentException("chlorine-agent needs the name of a Supplier<AgentRules> class:"
-          + " -javaagent:chlorine-agent.jar=com.example.MyRules");
-    }
-    try {
-      Class<?> type = Class.forName(args.trim(), true, ClassLoader.getSystemClassLoader());
-      Object supplier = type.getConstructor().newInstance();
-      if (!(supplier instanceof Supplier<?> rules) || !(rules.get() instanceof AgentRules agentRules)) {
-        throw new IllegalArgumentException(args + " is not a Supplier<AgentRules>");
+  private static Path jarOf(Path classes) throws IOException {
+    Path jar = Files.createTempFile("chlorine-agent", ".jar");
+    jar.toFile().deleteOnExit();
+    try (OutputStream file = Files.newOutputStream(jar); JarOutputStream out = new JarOutputStream(file);
+        Stream<Path> walk = Files.walk(classes)) {
+      List<Path> files = walk.filter(Files::isRegularFile).toList();
+      for (Path path : files) {
+        out.putNextEntry(new JarEntry(classes.relativize(path).toString().replace(path.getFileSystem().getSeparator(), "/")));
+        out.write(Files.readAllBytes(path));
+        out.closeEntry();
       }
-      return agentRules;
-    } catch (ReflectiveOperationException e) {
-      throw new IllegalArgumentException("chlorine-agent could not create " + args, e);
     }
-  }
-
-  private static byte[] probe() {
-    try (var in = ChlorineAgent.class.getResourceAsStream("ChlorineAgent.class")) {
-      return in.readAllBytes();
-    } catch (java.io.IOException e) {
-      throw new java.io.UncheckedIOException(e);
-    }
+    return jar;
   }
 }
